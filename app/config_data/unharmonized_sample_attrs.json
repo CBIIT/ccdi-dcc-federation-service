@@ -486,7 +486,7 @@
     "details": {
       "method": "Mapped",
       "harmonizer": "DomainExpert",
-      "url":"https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_source_molecule="
+      "url":"https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_source_molecule=Messenger RNA"
     }
   },
   "Nucleic RNA Sample": {
@@ -502,7 +502,23 @@
     "details": {
       "method": "Mapped",
       "harmonizer": "DomainExpert",
-      "url":"https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_source_molecule="
+      "url":"https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_source_molecule=RNA Specimen"
+    }
+  },
+  "Total RNA": {
+    "value": "Total RNA",
+    "details": {
+      "method": "Mapped",
+      "harmonizer": "DomainExpert",
+      "url":"https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_source_molecule=Total RNA"
+    }
+  },
+  "Not Reported": {
+    "value": "Not Reported",
+    "details": {
+      "method": null,
+      "harmonizer": "DomainExpert",
+      "url": "https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_source_molecule=Not Reported"
     }
   }
 }, 

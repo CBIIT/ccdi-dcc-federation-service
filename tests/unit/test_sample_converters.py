@@ -449,6 +449,18 @@ class TestSampleUnharmonizedFields:
             "Circulating cell-free DNA"
         )
 
+    def test_total_rna_gets_unharmonized_entry(self, converter):
+        """Total RNA→RNA is in field_mappings; attrs file must gate the entry."""
+        md = self.dump(converter, sf={"library_source_molecule": "Total RNA"})
+        assert md["specimen_molecular_analyte_type"] == {
+            "value": "RNA",
+            "ancestors": ["unharmonized.dcc_library_source_molecule"],
+        }
+        assert md["unharmonized"]["dcc_library_source_molecule"]["value"] == "Total RNA"
+        assert md["unharmonized"]["dcc_library_source_molecule"]["details"]["method"] == (
+            "Mapped"
+        )
+
     def test_disease_phase_from_head_diagnosis(self, converter):
         md = self.dump(converter, diagnoses=[{"disease_phase": "Prior Primary"}])
         assert md["disease_phase"] == {
@@ -473,6 +485,18 @@ class TestSampleUnharmonizedFields:
                 "url": "https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_selection=",
             },
         }
+
+    def test_not_reported_analyte_gets_unharmonized_entry(self, converter):
+        # Not Reported is null-mapped + in attrs → harmonized null, raw in unharmonized.
+        md = self.dump(converter, sf={"library_source_molecule": "Not Reported"})
+        assert md["specimen_molecular_analyte_type"] == {
+            "value": None,
+            "ancestors": ["unharmonized.dcc_library_source_molecule"],
+        }
+        assert md["unharmonized"]["dcc_library_source_molecule"]["value"] == "Not Reported"
+        assert md["unharmonized"]["dcc_library_source_molecule"]["details"]["method"] == (
+            "Mapped"
+        )
 
     def test_pv_value_has_no_entry(self, converter):
         md = self.dump(

@@ -19,11 +19,12 @@
       "description": "Maps database values to API values for library_source_material field",
       "source_property": "library_source_material",
       "mappings": {
+        "Not Applicable": "Not Reported",
         "Other": "Not Reported"
       },
       "null_mappings": [],
       "reverse_mappings": {
-        "Not Reported": ["Other", "Not Reported"]
+        "Not Reported": ["Other", "Not Reported", "Not Applicable"]
       }
     },
     "specimen_molecular_analyte_type": {
@@ -140,7 +141,6 @@
         "Other": "Unknown",
         "Snap frozen": "Snap Frozen"
       },
-      "null_mappings": ["Unknown"],
       "reverse_mappings": {
         "-80 degrees C": "-80 degrees C",
         "Unknown": ["Cytospin Slide", "Other"],

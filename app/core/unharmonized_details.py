@@ -42,14 +42,20 @@ def _entity_fields(entity: str) -> list[Any]:
 
 
 def _field_for_key(entity: str, key: str) -> dict[str, Any] | None:
+    """Resolve a response unharmonized key to its metadata_fields.json entry.
+
+    Paths are bare ``dcc_*`` / ``dcc_*_<n>`` (harmonized: false). Older configs
+    that still use an ``unharmonized.`` prefix remain accepted.
+    """
     fields = _entity_fields(entity)
     numbered = _NUMBERED_KEY.fullmatch(key)
     if numbered:
-        wanted = f"unharmonized.{numbered.group(1)}_<n>"
+        bare = f"{numbered.group(1)}_<n>"
     else:
-        wanted = f"unharmonized.{key}"
+        bare = key
+    wanted = (bare, f"unharmonized.{bare}")
     for field in fields:
-        if isinstance(field, dict) and field.get("path") == wanted:
+        if isinstance(field, dict) and field.get("path") in wanted:
             return field
     return None
 

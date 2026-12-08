@@ -715,7 +715,7 @@ class TestCase3FilterBranches:
         query = repository.session.run.call_args[0][0]
         params = repository.session.run.call_args[0][1]
         assert "sf.library_source_material IN $" in query
-        assert ["Other", "Not Reported"] in params.values()
+        assert ["Other", "Not Reported", "Not Applicable"] in params.values()
 
     @pytest.mark.asyncio
     async def test_specimen_molecular_analyte_type_scalar_mapping(self, repository):

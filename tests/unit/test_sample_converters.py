@@ -468,7 +468,7 @@ class TestSampleUnharmonizedFields:
             "ancestors": ["unharmonized.dcc_disease_phase"],
         }
         assert md["unharmonized"]["dcc_disease_phase"]["details"]["url"].endswith(
-            "disease_phase=Unknown"
+            "disease_phase=Prior%20Primary"
         )
 
     def test_null_mapped_value_gets_null_value_with_ancestors(self, converter):
@@ -482,7 +482,7 @@ class TestSampleUnharmonizedFields:
             "value": "cDNA",
             "details": {
                 "harmonizer": "diagnosis_classification_system",
-                "url": "https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_selection=",
+                "url": "https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_selection=cDNA",
             },
         }
 
@@ -494,19 +494,28 @@ class TestSampleUnharmonizedFields:
             "ancestors": ["unharmonized.dcc_library_source_molecule"],
         }
         assert md["unharmonized"]["dcc_library_source_molecule"]["value"] == "Not Reported"
-        assert md["unharmonized"]["dcc_library_source_molecule"]["details"]["method"] == (
-            "Mapped"
-        )
+        # attrs method is null; details may still carry harmonizer/url from the file.
+        details = md["unharmonized"]["dcc_library_source_molecule"]["details"]
+        assert "harmonizer" in details
 
-    def test_pv_value_has_no_entry(self, converter):
+    def test_attrs_passthrough_gets_unharmonized_entry(self, converter):
         md = self.dump(
             converter,
-            sf={"library_selection": "5-Methylcytidine Antibody"},
+            sf={"library_selection": "Restriction Digest"},
             pf={"fixation_embedding_method": "Fixation"},
         )
-        assert md["library_selection_method"] == {"value": "5-Methylcytidine Antibody"}
-        assert md["preservation_method"] == {"value": "Fixation"}
-        assert md["unharmonized"] is None
+        assert md["library_selection_method"] == {
+            "value": "Restriction Digest",
+            "ancestors": ["unharmonized.dcc_library_selection"],
+        }
+        assert md["preservation_method"] == {
+            "value": "Fixation",
+            "ancestors": ["unharmonized.dcc_fixation_embedding_method"],
+        }
+        assert md["unharmonized"]["dcc_library_selection"]["value"] == (
+            "Restriction Digest"
+        )
+        assert md["unharmonized"]["dcc_fixation_embedding_method"]["value"] == "Fixation"
 
     def test_untransformed_fields_have_no_ancestors_key(self, converter):
         md = self.dump(

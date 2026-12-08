@@ -63,7 +63,11 @@ def test_map_field_value_matches_config_examples(field_name: str, db_value: str,
     [
         ("vital_status", "Not reported", "Not Reported"),
         ("library_strategy", "Other", "Archer Fusion"),
-        ("library_source_material", "Not Reported", ["Other", "Not Reported"]),
+        (
+            "library_source_material",
+            "Not Reported",
+            ["Other", "Not Reported", "Not Applicable"],
+        ),
         ("diagnosis_category", "Low-Grade Gliomas", ["Low-grade Gliomas", "Low-Grade Gliomas"]),
         ("diagnosis_category", "Myeloid Leukemia", ["Myeloid leukemias", "Myeloid Leukemia"]),
         ("disease_phase", "Relapse", ["Recurrent Disease", "Relapse"]),

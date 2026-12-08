@@ -23,6 +23,10 @@ from app.core.field_mappings import (
     map_field_value,
 )
 from app.core.logging import get_logger
+from app.core.sample_unharmonized import (
+    is_sample_attrs_passthrough,
+    sample_attrs_passthrough_keys,
+)
 from app.models.errors import UnsupportedFieldError
 
 logger = get_logger(__name__)
@@ -427,7 +431,11 @@ class SampleCount:
                             # - Total: all samples with study paths
                             # - Missing: samples without valid values (no sequencing_file or all invalid)
                             # - Values: samples with valid values, grouped by strategy
+                            # Exclude attrs-listed passthrough raw values from harmonized aggregates.
                             invalid_list_filter = build_invalid_value_list_filter(field)
+                            params["unharmonized_passthrough"] = list(
+                                sample_attrs_passthrough_keys(field)
+                            )
                             cypher = f"""
                 MATCH (sa:sample)
                 WHERE sa.sample_id IS NOT NULL
@@ -447,10 +455,12 @@ class SampleCount:
                 WITH sample_id, study_id, field_values,
                      // For VALUES: Filter for valid values (not null, not empty, not -999)
                      [val IN field_values WHERE val IS NOT NULL
-                      AND {invalid_list_filter}] as valid_values,
-                     // For MISSING: Check if no valid values exist
+                      AND {invalid_list_filter}
+                      AND NOT val IN $unharmonized_passthrough] as valid_values,
+                     // For MISSING: Check if no valid harmonized values exist
                      CASE WHEN size([val IN field_values WHERE val IS NOT NULL
-                                     AND {invalid_list_filter}]) = 0
+                                     AND {invalid_list_filter}
+                                     AND NOT val IN $unharmonized_passthrough]) = 0
                           THEN 1 ELSE 0 END as is_missing
                 // Calculate total and missing counts (aggregate across all samples)
                 WITH count(*) as total,
@@ -486,7 +496,11 @@ class SampleCount:
                             # - Missing: samples without valid values (no sequencing_file or all invalid)
                             # - Values: samples with valid values, grouped by selection method
                             # Constraint: Total ≤ Values_sum + Missing
+                            # Exclude attrs-listed passthrough raw values from harmonized aggregates.
                             invalid_list_filter = build_invalid_value_list_filter(field)
+                            params["unharmonized_passthrough"] = list(
+                                sample_attrs_passthrough_keys(field)
+                            )
                             cypher = f"""
                 MATCH (sa:sample)
                 WHERE sa.sample_id IS NOT NULL
@@ -506,10 +520,12 @@ class SampleCount:
                 WITH sample_id, study_id, field_values,
                      // For VALUES: Filter for valid values (not null, not empty, not -999, not null_mappings)
                      [val IN field_values WHERE val IS NOT NULL
-                      AND {invalid_list_filter}] as valid_values,
-                     // For MISSING: Check if no valid values exist
+                      AND {invalid_list_filter}
+                      AND NOT val IN $unharmonized_passthrough] as valid_values,
+                     // For MISSING: Check if no valid harmonized values exist
                      CASE WHEN size([val IN field_values WHERE val IS NOT NULL
-                                     AND {invalid_list_filter}]) = 0
+                                     AND {invalid_list_filter}
+                                     AND NOT val IN $unharmonized_passthrough]) = 0
                           THEN 1 ELSE 0 END as is_missing
                 // Calculate total and missing counts (aggregate across all samples)
                 WITH count(*) as total,
@@ -555,6 +571,9 @@ class SampleCount:
                     # ("WITH ...,  as value"). With no mappings the raw value IS the API value,
                     # so dedup on it directly (equivalent to the pre-mapping behaviour).
                     value_expr = case_statement if case_statement else "toString(val)"
+                    params["unharmonized_passthrough"] = list(
+                        sample_attrs_passthrough_keys(field)
+                    )
                     cypher = f"""
                 MATCH (sa:sample)
                 WHERE sa.sample_id IS NOT NULL
@@ -574,10 +593,12 @@ class SampleCount:
                 WITH sample_id, study_id, field_values,
                      // For VALUES: Filter for valid values (not null, not empty, not -999)
                      [val IN field_values WHERE val IS NOT NULL
-                      AND {invalid_list_filter}] as valid_values,
-                     // For MISSING: Check if no valid values exist
+                      AND {invalid_list_filter}
+                      AND NOT val IN $unharmonized_passthrough] as valid_values,
+                     // For MISSING: Check if no valid harmonized values exist
                      CASE WHEN size([val IN field_values WHERE val IS NOT NULL
-                                     AND {invalid_list_filter}]) = 0
+                                     AND {invalid_list_filter}
+                                     AND NOT val IN $unharmonized_passthrough]) = 0
                           THEN 1 ELSE 0 END as is_missing
                 // Calculate total and missing counts (aggregate across all samples)
                 WITH count(*) as total,
@@ -754,6 +775,9 @@ class SampleCount:
                         mapped_value = map_field_value(field, value)
                         # Explicitly filter values in null_mappings — counted as missing, not a bucket.
                         if is_null_mapped_value(field, value):
+                            continue
+                        # Attrs passthrough raw values belong in unharmonized, not harmonized aggregates.
+                        if is_sample_attrs_passthrough(field, value):
                             continue
 
                     # If mapping returns None, skip this value (it should be counted as missing).

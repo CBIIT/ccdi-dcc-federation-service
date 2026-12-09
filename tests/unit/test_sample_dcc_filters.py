@@ -6,7 +6,7 @@ import pytest
 
 from app.lib.field_allowlist import FieldAllowlist
 from app.repositories.sample import SampleRepository
-from app.repositories.sample_helpers import SampleHelpers
+from app.repositories.sample_helpers import SD_CAT_MARKER, SampleHelpers
 from app.repositories.sample_unharmonized_filters import (
     canonical_dcc_filter_name,
     dcc_match_condition,
@@ -183,6 +183,100 @@ async def test_summary_phase_and_category_share_one_diagnosis_check():
     ]
     assert len(checks) == 1, query
     assert "d.diagnosis_category" in checks[0]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_summary_harmonized_phase_and_dcc_category_share_one_diagnosis_check():
+    """A harmonized diagnosis filter and a dcc diagnosis filter match the same diagnosis node,
+    as the /sample list does, so the summary total cannot exceed the list total."""
+    repository, session = _repository()
+    await repository.get_samples_summary(
+        {
+            "disease_phase": "Relapse",
+            "metadata.unharmonized.dcc_diagnosis_category": "Neuroblastoma",
+        }
+    )
+    query = _query(session)
+    # Count occurrences, not lines: separate checks can sit on one WHERE line.
+    assert query.count("size([d IN all_diagnoses WHERE") == 1, query
+    checks = _lines_with(query, "size([d IN all_diagnoses WHERE")
+    assert "d.disease_phase" in checks[0]
+    assert "d.diagnosis_category" in checks[0]
+    assert f"${_param_holding(_params(session), 'Neuroblastoma')}" in checks[0]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_summary_general_path_diagnosis_predicate_is_balanced():
+    """diagnosis on the general summary path unwraps to balanced Cypher.
+
+    The predicate ends in "))", so stripping every trailing ")" (rstrip) left the
+    all_diagnoses check two parentheses short and Memgraph rejected the query.
+    """
+    repository, session = _repository()
+    await repository.get_samples_summary(
+        {
+            # preservation_method keeps this off the diagnosis-heavy fast path.
+            "preservation_method": "FFPE",
+            "diagnosis": "Ewing sarcoma",
+        }
+    )
+    query = _query(session)
+    checks = _lines_with(query, "size([d IN all_diagnoses WHERE")
+    assert len(checks) == 1, query
+    check = checks[0]
+    assert "d.diagnosis = $" in check
+    assert "'see diagnosis_comment'" in check
+    assert "trim(toString(d.diagnosis_comment)) = $" in check
+    assert check.count("(") == check.count(")"), check
+    assert query.count("(") == query.count(")")
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "companions",
+    [
+        {},
+        {"disease_phase": "Relapse"},
+        {"tumor_grade": "G3"},
+        {"tissue_type": "Tumor"},
+    ],
+)
+async def test_summary_diagnosis_filter_is_applied(companions):
+    """diagnosis must reach a summary query that filters on it.
+
+    The diagnosis-heavy fast path builds no diagnosis predicate, so routing diagnosis
+    there returned 0 (alone) or dropped the filter (with phase/grade/tissue).
+    """
+    repository, session = _repository()
+    await repository.get_samples_summary({"diagnosis": "Ewing sarcoma", **companions})
+    query = _query(session)
+    param = _param_holding(_params(session), "Ewing sarcoma")
+    assert f"${param}" in query, query
+    assert "'see diagnosis_comment'" in query, query
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_summary_harmonized_diagnosis_filters_share_one_diagnosis_check():
+    """Two harmonized diagnosis filters on the general summary path match one diagnosis node."""
+    repository, session = _repository()
+    await repository.get_samples_summary(
+        {
+            # sex keeps this off the diagnosis-heavy fast path.
+            "sex": "F",
+            "disease_phase": "Relapse",
+            "tumor_grade": "G3",
+        }
+    )
+    query = _query(session)
+    # Count occurrences, not lines: separate checks can sit on one WHERE line.
+    assert query.count("size([d IN all_diagnoses WHERE") == 1, query
+    checks = _lines_with(query, "size([d IN all_diagnoses WHERE")
+    assert "d.disease_phase" in checks[0]
+    assert "d.tumor_grade" in checks[0]
 
 
 @pytest.mark.unit
@@ -402,3 +496,80 @@ async def test_summary_fallback_ands_harmonized_sf_filters():
     match_expr = checks[0].split(" AS has_matching_sf")[0]
     assert ")) AND (sf.library_source_material" in match_expr
     assert " OR (sf." not in match_expr
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "companions",
+    [
+        {},
+        {"tissue_type": "Tumor"},
+        {"disease_phase": "Relapse"},
+    ],
+)
+async def test_summary_sample_diagnosis_category_uses_exact_token_match(companions):
+    """/sample diagnosis_category in the summary matches list tokens exactly, as the list does.
+
+    With no summary branch it fell through to sa.diagnosis_category (a diagnosis-node
+    property), so the fallback total was always 0.
+    """
+    repository, session = _repository()
+    await repository.get_samples_summary({"diagnosis_category": "Gliomas", **companions})
+    query = _query(session)
+    params = _params(session)
+    assert "sa.diagnosis_category" not in query, query
+    assert query.count("size([d IN all_diagnoses WHERE") == 1, query
+    check = _lines_with(query, "size([d IN all_diagnoses WHERE")[0]
+    assert "IN $diag_category_filters" in check
+    assert "CONTAINS" not in check
+    if "disease_phase" in companions:
+        assert f"${_param_holding(params, 'Relapse')}" in check
+    assert params["diag_category_filters"] == ["gliomas"]
+    assert query.count("(") == query.count(")")
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_summary_sample_diagnosis_category_uses_substring_match():
+    """/sample-diagnosis (marker set) diagnosis_category uses the list's substring match.
+
+    tissue_type sends it to the general path, where both the category and the internal
+    marker key used to fall through to sa.<key> = $p.
+    """
+    repository, session = _repository()
+    await repository.get_samples_summary(
+        {"diagnosis_category": "Glioma", SD_CAT_MARKER: True, "tissue_type": "Tumor"}
+    )
+    query = _query(session)
+    params = _params(session)
+    assert f"sa.{SD_CAT_MARKER}" not in query, query
+    assert "sa.diagnosis_category" not in query, query
+    check = _lines_with(query, "size([d IN all_diagnoses WHERE")[0]
+    assert "CONTAINS toLower($diag_category_contains_term)" in check
+    assert "diag_category_filters" not in query
+    assert params["diag_category_contains_term"] == "Glioma"
+    assert query.count("(") == query.count(")")
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_summary_diagnosis_category_joins_search_on_same_diagnosis_node():
+    """In search mode the category check joins the search predicate (one diagnosis node)."""
+    repository, session = _repository()
+    await repository.get_samples_summary(
+        {
+            "_diagnosis_search": "astro",
+            "diagnosis_category": "Glioma",
+            SD_CAT_MARKER: True,
+            "tissue_type": "Tumor",
+        }
+    )
+    query = _query(session)
+    assert f"sa.{SD_CAT_MARKER}" not in query, query
+    assert "sa.diagnosis_category" not in query, query
+    search_lines = _lines_with(query, "AS has_matching_diagnosis")
+    assert len(search_lines) == 1, query
+    assert "$diagnosis_search_term_lower" in search_lines[0]
+    assert "CONTAINS toLower($diag_category_contains_term)" in search_lines[0]
+    assert query.count("(") == query.count(")")

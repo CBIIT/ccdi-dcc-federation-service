@@ -527,6 +527,8 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
         # When return_total: run lightweight count first, then list query
         total_count_sf = None
         if return_total:
+            # No MATCH (st:study) here, unlike the list query: each sid is read from an
+            # existing study node (st1/st2), so the list's study lookup always resolves.
             cypher_count = f"""
         MATCH (sf:sequencing_file)
         WHERE {where_clause}

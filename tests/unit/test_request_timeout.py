@@ -2,12 +2,17 @@
 
 import asyncio
 import time
+from typing import Any, Awaitable, Callable
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.request_timeout import RequestTimeoutMiddleware
+from app.core.request_timeout import RequestTimeoutMiddleware, _retiring
+
+Message = dict[str, Any]
+Receive = Callable[[], Awaitable[Message]]
+Send = Callable[[Message], Awaitable[None]]
 
 
 def _app(timeout_seconds: float) -> FastAPI:
@@ -68,6 +73,76 @@ def test_timeout_response_does_not_wait_for_cleanup():
     elapsed = time.monotonic() - started
     assert response.status_code == 404
     assert elapsed < 0.5
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_cleanup_task_is_held_until_it_finishes() -> None:
+    """The cleanup task started after a timeout response stays strongly referenced
+    (so it cannot be garbage-collected before it cancels the inner request), and
+    removes itself once cleanup is done."""
+    inner_cancelled = asyncio.Event()
+    cleanup_may_finish = asyncio.Event()
+
+    async def slow_app(scope: Message, receive: Receive, send: Send) -> None:
+        try:
+            await asyncio.sleep(30)
+        finally:
+            inner_cancelled.set()
+            await cleanup_may_finish.wait()
+
+    sent: list[Message] = []
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    # _retiring is module-global: compare against a snapshot so a cleanup task left
+    # by another test cannot change the counts seen here.
+    before = set(_retiring)
+    middleware = RequestTimeoutMiddleware(slow_app, timeout_seconds=0.05)
+    await middleware({"type": "http", "method": "GET", "path": "/slow"}, receive, send)
+
+    # The timeout response went out before cleanup finished.
+    assert sent[0]["status"] == 404
+    started = _retiring - before
+    assert len(started) == 1
+    retire_task = next(iter(started))
+    await asyncio.wait_for(inner_cancelled.wait(), timeout=1)
+    assert retire_task in _retiring
+
+    cleanup_may_finish.set()
+    await asyncio.wait_for(retire_task, timeout=1)
+    await asyncio.sleep(0)  # let the done callback run
+    assert retire_task not in _retiring
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_inner_request_is_cancelled_when_timeout_response_send_fails() -> None:
+    """If sending the timeout response raises (client already gone), the inner
+    request is still cancelled, so its database query does not keep running."""
+    inner_cancelled = asyncio.Event()
+
+    async def slow_app(scope: Message, receive: Receive, send: Send) -> None:
+        try:
+            await asyncio.sleep(30)
+        finally:
+            inner_cancelled.set()
+
+    async def send(message: Message) -> None:
+        raise OSError("client disconnected")
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    middleware = RequestTimeoutMiddleware(slow_app, timeout_seconds=0.05)
+    with pytest.raises(OSError):
+        await middleware({"type": "http", "method": "GET", "path": "/slow"}, receive, send)
+
+    await asyncio.wait_for(inner_cancelled.wait(), timeout=1)
 
 
 @pytest.mark.unit

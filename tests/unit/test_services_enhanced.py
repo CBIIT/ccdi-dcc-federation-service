@@ -17,6 +17,7 @@ from app.lib.field_allowlist import FieldAllowlist
 from app.models.dto import CountResponse, SummaryResponse, SummaryCounts
 from app.models.errors import ValidationError, NotFoundError
 from app.db.memgraph import DatabaseConnectionError
+from neo4j.exceptions import ServiceUnavailable, SessionExpired, TransientError
 
 
 @pytest.mark.unit
@@ -476,14 +477,23 @@ class TestSampleServiceEnhanced:
         assert call_kwargs["offset"] == 0
         assert call_kwargs["limit"] == 15
 
-    async def test_get_samples_for_diagnosis_endpoint_database_error(self, service):
-        """Test dedicated diagnosis endpoint path maps DB errors to NotFoundError."""
-        service.repository.get_samples_for_diagnosis_endpoint = AsyncMock(
-            side_effect=DatabaseConnectionError("Connection failed")
+    @pytest.mark.parametrize(
+        "error",
+        [
+            DatabaseConnectionError("Connection failed"),
+            TransientError("Memory limit exceeded"),
+            ServiceUnavailable("Database unavailable"),
+            SessionExpired("Session expired"),
+        ],
+    )
+    async def test_get_samples_for_diagnosis_endpoint_database_error(self, service, error):
+        """Operational DB errors return empty data (HTTP 200), the same as /sample, not 404."""
+        service.repository.get_samples_for_diagnosis_endpoint = AsyncMock(side_effect=error)
+
+        samples, total_count = await service.get_samples_for_diagnosis_endpoint(
+            filters={"_diagnosis_search": "glioma"}
         )
 
-        with pytest.raises(NotFoundError) as exc_info:
-            await service.get_samples_for_diagnosis_endpoint(filters={"_diagnosis_search": "glioma"})
-
-        assert exc_info.value.entity == "Samples"
+        assert samples == []
+        assert total_count == 0
 

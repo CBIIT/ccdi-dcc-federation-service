@@ -31,6 +31,17 @@ _HARMONIZED_PVS_SORTED: list[str] = sorted(HARMONIZED_DIAGNOSIS_CATEGORIES)
 _HARMONIZED_PVS_LOWER: list[str] = [pv.lower() for pv in _HARMONIZED_PVS_SORTED]
 
 
+def trimmed_value_collect(node_field: str) -> str:
+    """Cypher list of a pair's distinct non-null values, each as ``trim(toString(...))``.
+
+    map_field_value strips a DB value before mapping it, and the /sample list is built with
+    it. The count's exact-match CASE mapping, null_mappings filter, and mapped-value IN
+    check must see the same trimmed value, or a padded value (e.g. 'Archer Fusion ')
+    would be counted under its raw spelling while the list shows the mapped value.
+    """
+    return f"[raw IN collect(DISTINCT {node_field}) WHERE raw IS NOT NULL | trim(toString(raw))]"
+
+
 def check_count_invariant(total: int, values_sum: int, missing: int) -> list[str]:
     """Return the count-invariant violations for a field; empty list means the counts are sound.
 
@@ -250,7 +261,7 @@ class SampleCount:
                 OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT sf.library_source_molecule) as molecule_values
+                     {trimmed_value_collect('sf.library_source_molecule')} as molecule_values
                 WITH sample_id, study_id, molecule_values,
                      // Filter to only mapped DB values using parameterized query
                      [val IN molecule_values WHERE val IS NOT NULL AND val IN $mapped_db_values] as mapped_db_values_list,
@@ -335,7 +346,7 @@ class SampleCount:
                 OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH sample_id, study_id, field_values,
                      // Map DB→API (e.g. Other → Not Reported), then keep valid enum values
                      [val IN [raw_val IN field_values WHERE raw_val IS NOT NULL | {mapped_expr}]
@@ -387,7 +398,7 @@ class SampleCount:
                 OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH sample_id, study_id, field_values,
                      [val IN field_values WHERE val IS NOT NULL
                       AND {invalid_list_filter}] as valid_values,
@@ -451,7 +462,7 @@ class SampleCount:
                 OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH sample_id, study_id, field_values,
                      // For VALUES: Filter for valid values (not null, not empty, not -999)
                      [val IN field_values WHERE val IS NOT NULL
@@ -521,7 +532,7 @@ class SampleCount:
                 OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH sample_id, study_id, field_values,
                      // For VALUES: Filter for valid values (not null, not empty, not -999, not null_mappings)
                      [val IN field_values WHERE val IS NOT NULL
@@ -596,7 +607,7 @@ class SampleCount:
                 OPTIONAL MATCH (pf:pathology_file)-[:of_pathology_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH sample_id, study_id, field_values,
                      // For VALUES: Filter for valid values (not null, not empty, not -999)
                      [val IN field_values WHERE val IS NOT NULL
@@ -835,7 +846,7 @@ class SampleCount:
                 OPTIONAL MATCH ({node_alias}:{node_type}){relationship}(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH count(*) as total,
                      sum(CASE WHEN size([val IN field_values WHERE val IS NOT NULL
                                          AND {invalid_list_filter}

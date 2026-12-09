@@ -324,7 +324,7 @@ class TestGetFilesCypherPatterns:
         )
         cypher = session.run.call_args[0][0]
         params = session.run.call_args[0][1]
-        assert "toLower(sf.file_name) IN" in cypher
+        assert "toLower(trim(toString(sf.file_name))) IN" in cypher
         assert params.get("param_1") == ["a.bam", "b.bam"]
 
 
@@ -469,7 +469,7 @@ class TestCountFilesByFieldWithFilters:
 
         cypher = session.run.call_args_list[0][0][0]
         params = session.run.call_args_list[0][0][1]
-        assert "toLower(sf.file_name) IN" in cypher
+        assert "toLower(trim(toString(sf.file_name))) IN" in cypher
         assert ["a.bam", "b.bam"] in params.values()
 
     @pytest.mark.asyncio
@@ -485,7 +485,7 @@ class TestCountFilesByFieldWithFilters:
         )
 
         cypher = session.run.call_args_list[0][0][0]
-        assert "toLower(sf.file_name) =" in cypher
+        assert "toLower(trim(toString(sf.file_name))) IN" in cypher
 
     @pytest.mark.asyncio
     async def test_type_count_null_raw_values_count_as_missing(self):
@@ -547,8 +547,8 @@ class TestBuildCountQueryEdgeCases:
         cypher, params = await repo._build_count_query(
             {"metadata.unharmonized.dcc_file_name": "only.bam"}
         )
-        assert "toLower(sf.file_name) =" in cypher
-        assert "only.bam" in params.values()
+        assert "toLower(trim(toString(sf.file_name))) IN" in cypher
+        assert ["only.bam"] in params.values()
 
     @pytest.mark.asyncio
     async def test_file_size_list_uses_in_clause_in_count_query(self):
@@ -569,7 +569,7 @@ class TestBuildCountQueryEdgeCases:
         cypher, params = await repo._build_count_query(
             {"metadata.unharmonized.dcc_file_name": ["a.bam", "b.bam"]}
         )
-        assert "toLower(sf.file_name) IN" in cypher
+        assert "toLower(trim(toString(sf.file_name))) IN" in cypher
         assert ["a.bam", "b.bam"] in params.values()
 
 
@@ -630,8 +630,45 @@ class TestGetFilesFilterEdgeCases:
         )
         cypher = session.run.call_args[0][0]
         params = session.run.call_args[0][1]
-        assert "toLower(sf.file_name) =" in cypher
-        assert params["param_1"] == "x.bam"
+        assert "toLower(trim(toString(sf.file_name))) IN" in cypher
+        assert params["param_1"] == ["x.bam"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "query_value, expected",
+        [
+            # Trailing space: the response shows the trimmed name, so the filter trims too.
+            ("x.bam ", ["x.bam"]),
+            # || means any of, as for dcc_data_category; blanks around || are dropped.
+            ("A.bam||b.BAM", ["a.bam", "b.bam"]),
+            (" a.bam || b.bam ||", ["a.bam", "b.bam"]),
+        ],
+    )
+    async def test_unharmonized_file_name_trims_and_splits_values(self, query_value, expected):
+        repo, session = make_repo()
+        session.run = AsyncMock(return_value=_empty_async_result())
+        await repo.get_files(
+            {"metadata.unharmonized.dcc_file_name": query_value},
+            offset=0,
+            limit=5,
+        )
+        cypher = session.run.call_args[0][0]
+        params = session.run.call_args[0][1]
+        assert "toLower(trim(toString(sf.file_name))) IN $param_1" in cypher
+        assert params["param_1"] == expected
+
+    @pytest.mark.asyncio
+    async def test_unharmonized_blank_file_name_matches_nothing(self):
+        repo, session = make_repo()
+        session.run = AsyncMock(return_value=_empty_async_result())
+        await repo.get_files(
+            {"metadata.unharmonized.dcc_file_name": " || "},
+            offset=0,
+            limit=5,
+        )
+        cypher = session.run.call_args[0][0]
+        assert "sf.file_name" not in cypher
+        assert "false" in cypher
 
     @pytest.mark.asyncio
     async def test_file_size_list_filter_in_get_files(self):
@@ -794,8 +831,8 @@ class TestCountFilesByDepositionsFilters:
 
         cypher = session.run.call_args_list[0][0][0]
         params = session.run.call_args_list[0][0][1]
-        assert "toLower(sf.file_name) =" in cypher
-        assert params["param_1"] == "x.bam"
+        assert "toLower(trim(toString(sf.file_name))) IN" in cypher
+        assert params["param_1"] == ["x.bam"]
 
     @pytest.mark.asyncio
     async def test_scalar_file_field_filter_on_depositions_count(self):
@@ -873,11 +910,11 @@ class TestFileRepositoryHelpers:
 def _category_predicate(cypher: str) -> str:
     """The shared data_category predicate, including its valueType guard.
 
-    ``)`` also closes ``valueType(...)`` and ``toLower(dc)``, so the predicate ends
-    at the ``)`` after ``WHERE toLower(dc) IN $param``.
+    ``)`` also closes ``valueType(...)`` and ``toLower(trim(toString(dc)))``, so the
+    predicate ends at the ``)`` after ``WHERE toLower(trim(toString(dc))) IN $param``.
     """
     start = cypher.index("ANY(dc IN CASE")
-    marker = "WHERE toLower(dc) IN $"
+    marker = "WHERE toLower(trim(toString(dc))) IN $"
     at = cypher.index(marker, start)
     end = cypher.index(")", at + len(marker)) + 1
     return cypher[start:end]
@@ -917,7 +954,7 @@ class TestDataCategoryFilter:
         assert (
             "ANY(dc IN CASE WHEN valueType(sf.data_category) = 'LIST' "
             "THEN sf.data_category ELSE [coalesce(sf.data_category, '')] END "
-            "WHERE toLower(dc) IN $param_1)"
+            "WHERE toLower(trim(toString(dc))) IN $param_1)"
         ) == predicate
         # "st." would make get_files treat this as a study condition.
         assert "st." not in predicate

@@ -449,6 +449,18 @@ class TestSampleUnharmonizedFields:
             "Circulating cell-free DNA"
         )
 
+    def test_total_rna_gets_unharmonized_entry(self, converter):
+        """Total RNA→RNA is in field_mappings; attrs file must gate the entry."""
+        md = self.dump(converter, sf={"library_source_molecule": "Total RNA"})
+        assert md["specimen_molecular_analyte_type"] == {
+            "value": "RNA",
+            "ancestors": ["unharmonized.dcc_library_source_molecule"],
+        }
+        assert md["unharmonized"]["dcc_library_source_molecule"]["value"] == "Total RNA"
+        assert md["unharmonized"]["dcc_library_source_molecule"]["details"]["method"] == (
+            "Mapped"
+        )
+
     def test_disease_phase_from_head_diagnosis(self, converter):
         md = self.dump(converter, diagnoses=[{"disease_phase": "Prior Primary"}])
         assert md["disease_phase"] == {
@@ -456,33 +468,48 @@ class TestSampleUnharmonizedFields:
             "ancestors": ["unharmonized.dcc_disease_phase"],
         }
         assert md["unharmonized"]["dcc_disease_phase"]["details"]["url"].endswith(
-            "disease_phase=Unknown"
+            "disease_phase=Prior%20Primary"
         )
 
-    def test_null_mapped_value_gets_null_value_with_ancestors(self, converter):
-        # cDNA is in the file and maps to null: value is null, ancestors points at the entry.
+    def test_null_mapped_value_omits_harmonized_field(self, converter):
+        # cDNA maps to null: omit harmonized field entirely; raw only under dcc_*.
         md = self.dump(converter, sf={"library_selection": "cDNA"})
-        assert md["library_selection_method"] == {
-            "value": None,
-            "ancestors": ["unharmonized.dcc_library_selection"],
-        }
+        assert md["library_selection_method"] is None
         assert md["unharmonized"]["dcc_library_selection"] == {
             "value": "cDNA",
             "details": {
                 "harmonizer": "diagnosis_classification_system",
-                "url": "https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_selection=",
+                "url": "https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_selection=cDNA",
             },
         }
 
-    def test_pv_value_has_no_entry(self, converter):
+    def test_not_reported_analyte_gets_unharmonized_entry(self, converter):
+        # Not Reported is null-mapped + in attrs → omit harmonized field; raw in unharmonized.
+        md = self.dump(converter, sf={"library_source_molecule": "Not Reported"})
+        assert md["specimen_molecular_analyte_type"] is None
+        assert md["unharmonized"]["dcc_library_source_molecule"]["value"] == "Not Reported"
+        # attrs method is null; details may still carry harmonizer/url from the file.
+        details = md["unharmonized"]["dcc_library_source_molecule"]["details"]
+        assert "harmonizer" in details
+
+    def test_attrs_passthrough_gets_unharmonized_entry(self, converter):
+        # Passthrough attrs values live only under dcc_*; omit the harmonized field.
         md = self.dump(
             converter,
-            sf={"library_selection": "5-Methylcytidine Antibody"},
+            sf={
+                "library_selection": "Restriction Digest",
+                "library_strategy": "scRNA-Seq",
+            },
             pf={"fixation_embedding_method": "Fixation"},
         )
-        assert md["library_selection_method"] == {"value": "5-Methylcytidine Antibody"}
-        assert md["preservation_method"] == {"value": "Fixation"}
-        assert md["unharmonized"] is None
+        assert md["library_selection_method"] is None
+        assert md["library_strategy"] is None
+        assert md["preservation_method"] is None
+        assert md["unharmonized"]["dcc_library_selection"]["value"] == (
+            "Restriction Digest"
+        )
+        assert md["unharmonized"]["dcc_library_strategy"]["value"] == "scRNA-Seq"
+        assert md["unharmonized"]["dcc_fixation_embedding_method"]["value"] == "Fixation"
 
     def test_untransformed_fields_have_no_ancestors_key(self, converter):
         md = self.dump(

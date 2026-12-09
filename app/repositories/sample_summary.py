@@ -13,6 +13,7 @@ from app.core.field_mappings import (
     is_database_only_value,
     map_field_value
 )
+from app.core.sample_unharmonized import is_rejected_harmonized_filter_value
 from app.repositories.sample_helpers import (
     DIAGNOSIS_SEARCH_COMPATIBLE_FILTERS,
     SD_CAT_MARKER,
@@ -24,7 +25,13 @@ from app.repositories.sample_unharmonized_filters import (
     dcc_filter_selected_values,
     dcc_match_condition,
 )
-from app.repositories.subject_diagnosis_cypher import add_diagnosis_search_params, diagnosis_search_predicate
+from app.core.diagnosis_category import diagnosis_category_filter_db_values
+from app.repositories.subject_diagnosis_cypher import (
+    add_diagnosis_search_params,
+    diagnosis_category_contains_predicate,
+    diagnosis_category_exact_token_predicate,
+    diagnosis_search_predicate,
+)
 from app.utils.cypher_builder import anatomic_site_member_predicate
 
 logger = get_logger(__name__)
@@ -97,9 +104,13 @@ class SampleSummary:
             return await self._get_samples_summary_diagnosis_search(filters)
 
         # OPTIMIZATION: Specialized summary query for diagnosis-heavy filters (no _diagnosis_search)
+        # "diagnosis" is deliberately excluded: this fast path builds no diagnosis predicate, so
+        # it returned 0 (alone) or ignored the filter (with phase/grade). Diagnosis filters go to
+        # the diagnosis-only branch or the general path below, both of which apply the
+        # "see diagnosis_comment" rule.
         diagnosis_filter_keys = {
             "disease_phase", "tumor_grade",
-            "tumor_tissue_morphology", "age_at_diagnosis", "diagnosis"
+            "tumor_tissue_morphology", "age_at_diagnosis",
         }
         allowed_companion_keys = {"anatomical_sites", "tissue_type", "tumor_classification", "identifiers", "depositions"}
         allowed_diag_heavy_keys = diagnosis_filter_keys | allowed_companion_keys
@@ -219,6 +230,8 @@ class SampleSummary:
         # dcc_disease_phase and dcc_diagnosis_category must match the SAME diagnosis node
         # (as the /sample list query does in sample_query_cases Case 3).
         dcc_diagnosis_node_parts = []
+        # diagnosis_category predicates on diagnosis node "d"; joined with the dcc parts below.
+        diagnosis_category_node_parts = []
 
         # Add regular filters - map to correct nodes based on field
         for field, value in filters.items():
@@ -250,9 +263,11 @@ class SampleSummary:
                 with_conditions.append(("anatomical_sites_list", param_name))
                 with_conditions.append(("anatomical_sites_string", param_name))
             elif field == "library_selection_method":
-                # Check if value is a database-only value (e.g., "PolyA", "Not Applicable")
-                if is_database_only_value("library_selection_method", value):
-                    # This value is a database-only value and is not valid for filtering
+                # Reject database-only spellings, attrs passthrough, and null-mapped
+                # values (e.g. Restriction Digest, cDNA).
+                if is_rejected_harmonized_filter_value(
+                    "library_selection_method", value, is_database_only_value
+                ) or is_null_mapped_value("library_selection_method", value):
                     with_conditions.append(("library_selection_method_invalid", "invalid"))
                 else:
                     # Apply reverse mapping for filtering (API value -> DB value)
@@ -261,9 +276,10 @@ class SampleSummary:
                     params[param_name] = db_value
                     with_conditions.append(("library_selection_method", param_name))
             elif field == "library_strategy":
-                # Check if value is a database-only value (e.g., "Archer Fusion")
-                if is_database_only_value("library_strategy", value):
-                    # This value is a database-only value and is not valid for filtering
+                # Reject database-only spellings and attrs passthrough (e.g. scRNA-Seq).
+                if is_rejected_harmonized_filter_value(
+                    "library_strategy", value, is_database_only_value
+                ):
                     with_conditions.append(("library_strategy_invalid", "invalid"))
                 else:
                     # Apply reverse mapping for filtering (API value -> DB value)
@@ -284,9 +300,11 @@ class SampleSummary:
                         params[param_name_original] = value
                         with_conditions.append(("library_strategy", param_name, param_name_original))
             elif field == "specimen_molecular_analyte_type":
-                # Check if value is a database-only value (e.g., "Transcriptomic", "Genomic", "Viral RNA")
-                # or in null_mappings (e.g., "Not Reported")
-                if is_database_only_value("specimen_molecular_analyte_type", value) or is_null_mapped_value("specimen_molecular_analyte_type", value):
+                # Reject database-only spellings, attrs passthrough, and null-mapped
+                # values (e.g. "Not Reported").
+                if is_rejected_harmonized_filter_value(
+                    "specimen_molecular_analyte_type", value, is_database_only_value
+                ) or is_null_mapped_value("specimen_molecular_analyte_type", value):
                     # This value is not valid for filtering
                     with_conditions.append(("specimen_molecular_analyte_type_invalid", "invalid"))
                 else:
@@ -304,8 +322,10 @@ class SampleSummary:
                         # Store as special condition - will be handled after collecting all sequencing_files
                         with_conditions.append(("specimen_molecular_analyte_type_single", param_name))
             elif field == "disease_phase":
-                # Check if value is a database-only value (e.g., "Recurrent Disease")
-                if is_database_only_value("disease_phase", value):
+                # Reject database-only spellings and attrs passthrough (e.g. Recurrent Disease).
+                if is_rejected_harmonized_filter_value(
+                    "disease_phase", value, is_database_only_value
+                ):
                     # This value is not valid for filtering
                     # Add an impossible condition to return empty results
                     with_conditions.append("false")
@@ -335,10 +355,12 @@ class SampleSummary:
                 # which is processed later in the query building logic
                 self._validate_library_source_material_filter(value, param_name, params, with_conditions)
             elif field == "preservation_method":
-                # Reject DB-only spellings (e.g. Cytospin Slide, Other); "Unknown" is
-                # null-mapped for responses but is a valid API filter, so only
-                # is_database_only_value gates this -- not is_null_mapped_value.
-                if is_database_only_value("preservation_method", value):
+                # Reject DB-only spellings (e.g. Cytospin Slide, Other) and attrs
+                # passthrough (e.g. Fixation). "Unknown" is null-mapped for responses
+                # but is a valid API filter, so is_null_mapped_value does not gate this.
+                if is_rejected_harmonized_filter_value(
+                    "preservation_method", value, is_database_only_value
+                ):
                     with_conditions.append(("preservation_method_invalid", "invalid"))
                 else:
                     reverse_mapped = reverse_map_field_value("preservation_method", value)
@@ -422,6 +444,21 @@ class SampleSummary:
                          d.diagnosis_comment IS NOT NULL AND
                          trim(toString(d.diagnosis_comment)) = ${param_name}))"""
                 )
+            elif field == SD_CAT_MARKER:
+                # Internal /sample-diagnosis flag, read by the diagnosis_category branch; not a property.
+                continue
+            elif field == "diagnosis_category":
+                # Same rule as the /sample list (sample_query_cases Case 3): substring match
+                # for /sample-diagnosis (marker set), exact token match for /sample.
+                if filters.get(SD_CAT_MARKER) and isinstance(value, str) and value.strip():
+                    params["diag_category_contains_term"] = value.strip()
+                    diagnosis_category_node_parts.append(diagnosis_category_contains_predicate("d"))
+                else:
+                    filter_value = value.strip() if isinstance(value, str) else value
+                    params["diag_category_filters"] = diagnosis_category_filter_db_values(
+                        str(filter_value) if filter_value is not None else ""
+                    )
+                    diagnosis_category_node_parts.append(diagnosis_category_exact_token_predicate("d"))
             else:
                 # Default to sample node
                 if isinstance(value, list):
@@ -564,6 +601,9 @@ class SampleSummary:
                 break
 
         # Build early WHERE clause from early_where_conditions
+        # The query templates below append it after their own WHERE, swapping only its
+        # leading WHERE for AND (count=1): conditions such as the anatomical_sites
+        # any(tok IN ... WHERE ...) carry their own WHERE, which must survive.
         early_where_clause = "\n        WHERE " + " AND ".join(early_where_conditions) if early_where_conditions else ""
 
         # Determine if we need to collect sequencing_files or diagnoses (needed for diagnosis_only_summary check)
@@ -576,7 +616,7 @@ class SampleSummary:
         # Note: "diagnosis" filter is handled via optimized query path when alone, but we still need
         # to set needs_diag_collection correctly for the standard query path fallback
         has_diagnosis_filters = any(
-            field in filters for field in ["disease_phase", "tumor_grade", "tumor_tissue_morphology", "age_at_diagnosis", "diagnosis"]
+            field in filters for field in ["disease_phase", "tumor_grade", "tumor_tissue_morphology", "age_at_diagnosis", "diagnosis", "diagnosis_category"]
         ) or any(
             canonical_dcc_filter_name(field) in ("dcc_disease_phase", "dcc_diagnosis_category")
             for field in filters
@@ -742,22 +782,17 @@ RETURN count(*) AS total_count
         # (the filter value is applied in OPTIONAL MATCH WHERE clause via early filter optimization)
         if preservation_method_param or dcc_pf_conditions:
             all_conditions.append("pf IS NOT NULL")
-        # dcc diagnosis predicates: one check on one diagnosis node. In search mode they join
-        # the search predicate on that node (has_matching_diagnosis) instead.
+        # dcc and diagnosis_category predicates must match the same diagnosis node as the
+        # harmonized diagnosis filters. In search mode they join the search predicate
+        # (has_matching_diagnosis); otherwise they join the single all_diagnoses check below.
+        direct_diagnosis_node_parts = dcc_diagnosis_node_parts + diagnosis_category_node_parts
         dcc_diagnosis_node_condition = (
-            " AND ".join(f"({part})" for part in dcc_diagnosis_node_parts)
-            if dcc_diagnosis_node_parts
+            " AND ".join(f"({part})" for part in direct_diagnosis_node_parts)
+            if direct_diagnosis_node_parts
             else None
         )
-        if dcc_diagnosis_node_condition:
-            if diagnosis_search_term is not None:
-                diagnosis_filter_parts_for_search.append(dcc_diagnosis_node_condition)
-            else:
-                all_conditions.append(
-                    "size([d IN all_diagnoses WHERE d IS NOT NULL AND ("
-                    + dcc_diagnosis_node_condition
-                    + ") | d ]) > 0"
-                )
+        if dcc_diagnosis_node_condition and diagnosis_search_term is not None:
+            diagnosis_filter_parts_for_search.append(dcc_diagnosis_node_condition)
 
         # Only add anatomical_sites to all_conditions if not already in early_where_conditions
         # (anatomical_sites is stored as a variable, not in regular_conditions, so we need to check early_where_conditions)
@@ -788,9 +823,10 @@ RETURN count(*) AS total_count
                     )
                 ]
             elif has_diagnosis_filters:
-                # For diagnosis filters, check if ANY diagnosis matches
-                # Find disease_phase condition and convert it to check all_diagnoses
-                diagnosis_filter_conditions = []
+                # All diagnosis filters (harmonized and dcc) must match ONE diagnosis node,
+                # as the /sample list query does (sample_query_cases Case 3). Collect each
+                # predicate, then emit a single size([d IN all_diagnoses WHERE ...]) check.
+                diagnosis_node_predicates = []
 
                 for condition in all_conditions[:]:
                     if isinstance(condition, str) and "diagnoses.disease_phase" in condition:
@@ -798,21 +834,13 @@ RETURN count(*) AS total_count
                         # Original: "diagnoses IS NOT NULL AND diagnoses.disease_phase = $param_X"
                         # New: "size([d IN all_diagnoses WHERE d IS NOT NULL AND d.disease_phase = $param_X]) > 0"
                         condition_part = condition.replace("diagnoses IS NOT NULL AND ", "").replace("diagnoses.", "d.")
-                        diagnosis_filter_conditions.append(f"size([d IN all_diagnoses WHERE d IS NOT NULL AND {condition_part} | d ]) > 0")
+                        diagnosis_node_predicates.append(condition_part)
                         all_conditions.remove(condition)
                     elif isinstance(condition, str) and ("diagnoses.tumor_grade" in condition or "diagnoses.tumor_tissue_morphology" in condition or "diagnoses.age_at_diagnosis" in condition):
                         # Convert other diagnosis filters similarly
                         condition_part = condition.replace("diagnoses IS NOT NULL AND ", "").replace("diagnoses.", "d.")
-                        filter_condition = f"size([d IN all_diagnoses WHERE d IS NOT NULL AND {condition_part} | d ]) > 0"
-                        # Validate that WHERE keyword is present
-                        if "WHERE" not in filter_condition:
-                            # Fix it by ensuring WHERE is present
-                            filter_condition = f"size([d IN all_diagnoses WHERE d IS NOT NULL AND {condition_part} | d ]) > 0"
-
-                        diagnosis_filter_conditions.append(filter_condition)
+                        diagnosis_node_predicates.append(condition_part)
                         all_conditions.remove(condition)
-                        # diagnosis_filter_conditions.append(f"size([d IN all_diagnoses WHERE d IS NOT NULL AND {condition_part} | d ]) > 0")
-                        # all_conditions.remove(condition)
                     elif isinstance(condition, str) and "diagnoses.diagnosis" in condition:
                         # Convert diagnosis filter to check all_diagnoses collection
                         # Original: "(diagnoses IS NOT NULL AND (diagnoses.diagnosis = $param_X OR (toLower(...) = 'see diagnosis_comment' AND diagnoses.diagnosis_comment = $param_X)))"
@@ -820,25 +848,34 @@ RETURN count(*) AS total_count
                         # Extract the inner condition (everything after "(diagnoses IS NOT NULL AND ")
                         condition_stripped = condition.strip()
                         if condition_stripped.startswith("(diagnoses IS NOT NULL AND "):
-                            # Remove the outer wrapper: "(diagnoses IS NOT NULL AND " and trailing ")"
-                            inner_condition = condition_stripped[len("(diagnoses IS NOT NULL AND "):].rstrip(")")
+                            # Remove the outer wrapper: "(diagnoses IS NOT NULL AND " and its ONE closing ")".
+                            # removesuffix, not rstrip: the predicate itself ends in "))", and rstrip
+                            # would strip those too, leaving unbalanced Cypher.
+                            inner_condition = condition_stripped[len("(diagnoses IS NOT NULL AND "):].removesuffix(")")
                             # Replace diagnoses. with d. in the inner condition
                             inner_condition = inner_condition.replace("diagnoses.diagnosis", "d.diagnosis").replace("diagnoses.diagnosis_comment", "d.diagnosis_comment")
-                            diagnosis_filter_conditions.append(f"size([d IN all_diagnoses WHERE d IS NOT NULL AND ({inner_condition}) | d ]) > 0")
+                            diagnosis_node_predicates.append(inner_condition)
                         else:
                             # Fallback: try to extract more flexibly
                             if "(diagnoses IS NOT NULL AND " in condition:
                                 start_pos = condition.find("(diagnoses IS NOT NULL AND ") + len("(diagnoses IS NOT NULL AND ")
-                                inner_condition = condition[start_pos:].rstrip(")")
+                                inner_condition = condition[start_pos:].rstrip().removesuffix(")")
                                 inner_condition = inner_condition.replace("diagnoses.diagnosis", "d.diagnosis").replace("diagnoses.diagnosis_comment", "d.diagnosis_comment")
-                                diagnosis_filter_conditions.append(f"size([d IN all_diagnoses WHERE d IS NOT NULL AND ({inner_condition}) | d ]) > 0")
+                                diagnosis_node_predicates.append(inner_condition)
                             else:
                                 # Last resort: simple replacement
                                 condition_part = condition.replace("diagnoses IS NOT NULL AND ", "").replace("diagnoses.", "d.")
-                                diagnosis_filter_conditions.append(f"size([d IN all_diagnoses WHERE d IS NOT NULL AND {condition_part} | d ]) > 0")
+                                diagnosis_node_predicates.append(condition_part)
                         all_conditions.remove(condition)
-                if diagnosis_filter_conditions:
-                    all_conditions.extend(diagnosis_filter_conditions)
+                if dcc_diagnosis_node_condition:
+                    diagnosis_node_predicates.append(dcc_diagnosis_node_condition)
+                if diagnosis_node_predicates:
+                    combined_diagnosis_predicate = " AND ".join(
+                        f"({predicate})" for predicate in diagnosis_node_predicates
+                    )
+                    all_conditions.append(
+                        f"size([d IN all_diagnoses WHERE d IS NOT NULL AND {combined_diagnosis_predicate} | d ]) > 0"
+                    )
 
         where_clause = ""
         if all_conditions:
@@ -850,7 +887,7 @@ RETURN count(*) AS total_count
         ) or any("p." in str(cond) for cond in all_conditions if isinstance(cond, str))
 
         needs_diagnosis = any(
-            field in filters for field in ["disease_phase", "tumor_grade", "tumor_tissue_morphology", "age_at_diagnosis", "diagnosis"]
+            field in filters for field in ["disease_phase", "tumor_grade", "tumor_tissue_morphology", "age_at_diagnosis", "diagnosis", "diagnosis_category"]
         ) or any("d." in str(cond) or "diagnoses" in str(cond) or "has_matching_diagnosis" in str(cond) for cond in all_conditions if isinstance(cond, str)) or diagnosis_search_term is not None
 
         needs_pathology_file = any(
@@ -1033,18 +1070,19 @@ RETURN count(*) AS total_count
                         # Use = for single value
                         sf_match_conditions.append(f"sf.library_source_material = ${library_source_material_param}")
 
-            # Harmonized sequencing-file filters stay OR'd together. A dcc filter ANDs with that.
+            # One sequencing file must match every harmonized filter, same as /sample.
+            # A dcc filter ANDs with that group.
             if not dcc_sf_conditions:
                 if len(sf_match_conditions) == 1:
                     has_matching_sf_expr = f"size([sf IN all_sfs WHERE sf IS NOT NULL AND {sf_match_conditions[0]}]) > 0"
                 else:
-                    combined_condition = " OR ".join([f"({cond})" for cond in sf_match_conditions])
+                    combined_condition = " AND ".join([f"({cond})" for cond in sf_match_conditions])
                     has_matching_sf_expr = f"size([sf IN all_sfs WHERE sf IS NOT NULL AND ({combined_condition})]) > 0"
             else:
                 if len(sf_match_conditions) == 1:
                     harmonized_sf = sf_match_conditions[0]
                 elif sf_match_conditions:
-                    harmonized_sf = "(" + " OR ".join([f"({cond})" for cond in sf_match_conditions]) + ")"
+                    harmonized_sf = "(" + " AND ".join([f"({cond})" for cond in sf_match_conditions]) + ")"
                 else:
                     harmonized_sf = None
                 sf_clauses = ([harmonized_sf] if harmonized_sf else []) + dcc_sf_conditions
@@ -1226,7 +1264,7 @@ RETURN count(*) AS total_count
         MATCH (sa:sample)
         WHERE sa.sample_id IS NOT NULL
           AND sa.sample_id <> ''
-        {early_where_clause.replace('WHERE ', 'AND ') if early_where_clause else ''}
+        {early_where_clause.replace('WHERE ', 'AND ', 1) if early_where_clause else ''}
         OPTIONAL MATCH (sa)-[:of_sample]->(:cell_line)-[:of_cell_line]->(st1:study)
         WITH sa, collect(DISTINCT st1.study_id) AS st1_list_raw
         OPTIONAL MATCH (sa)-[:of_sample]->(:participant)-[:of_participant]->(:consent_group)-[:of_consent_group]->(st2:study)
@@ -1253,7 +1291,7 @@ RETURN count(*) AS total_count
         MATCH (sa:sample)
         WHERE sa.sample_id IS NOT NULL
           AND sa.sample_id <> ''
-        {early_where_clause.replace('WHERE ', 'AND ') if early_where_clause else ''}
+        {early_where_clause.replace('WHERE ', 'AND ', 1) if early_where_clause else ''}
         OPTIONAL MATCH (sa)-[:of_sample]->(:cell_line)-[:of_cell_line]->(st1:study)
         WITH sa, collect(DISTINCT st1.study_id) AS st1_list_raw
         OPTIONAL MATCH (sa)-[:of_sample]->(:participant)-[:of_participant]->(:consent_group)-[:of_consent_group]->(st2:study)
@@ -1506,7 +1544,9 @@ RETURN count(*) AS total_count
 
         if "disease_phase" in filters:
             v = filters["disease_phase"]
-            if is_database_only_value("disease_phase", v) or is_null_mapped_value("disease_phase", v):
+            if is_rejected_harmonized_filter_value(
+                "disease_phase", v, is_database_only_value
+            ) or is_null_mapped_value("disease_phase", v):
                 return {"counts": {"total": 0}}
             reverse_mapped = reverse_map_field_value("disease_phase", v)
             param_counter += 1
@@ -1602,7 +1642,9 @@ RETURN count(*) AS total_count
                     where_conditions.append(f"sf.library_source_material = ${param_name}")
 
             elif field == "library_strategy":
-                if is_database_only_value("library_strategy", value):
+                if is_rejected_harmonized_filter_value(
+                    "library_strategy", value, is_database_only_value
+                ):
                     return {"counts": {"total": 0}}
                 reverse_mapped = reverse_map_field_value("library_strategy", value)
                 if reverse_mapped and reverse_mapped != value:
@@ -1616,14 +1658,18 @@ RETURN count(*) AS total_count
                     where_conditions.append(f"sf.library_strategy = ${param_name}")
 
             elif field == "library_selection_method":
-                if is_database_only_value("library_selection_method", value):
+                if is_rejected_harmonized_filter_value(
+                    "library_selection_method", value, is_database_only_value
+                ) or is_null_mapped_value("library_selection_method", value):
                     return {"counts": {"total": 0}}
                 db_value = self._reverse_map_library_selection_method_static(value)
                 params[param_name] = db_value
                 where_conditions.append(f"sf.library_selection = ${param_name}")
 
             elif field == "specimen_molecular_analyte_type":
-                if is_database_only_value("specimen_molecular_analyte_type", value) or is_null_mapped_value("specimen_molecular_analyte_type", value):
+                if is_rejected_harmonized_filter_value(
+                    "specimen_molecular_analyte_type", value, is_database_only_value
+                ) or is_null_mapped_value("specimen_molecular_analyte_type", value):
                     return {"counts": {"total": 0}}
                 reverse_mapped = reverse_map_field_value("specimen_molecular_analyte_type", value)
                 if isinstance(reverse_mapped, list):

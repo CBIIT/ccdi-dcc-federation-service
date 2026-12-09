@@ -332,17 +332,22 @@ class SampleService:
                 base_url=base_url,
             )
             return samples, floor_total_to_page_size(total_count, len(samples))
-        except DatabaseConnectionError as e:
+        except (DatabaseConnectionError, ServiceUnavailable, TransientError, SessionExpired, ConnectionError, TimeoutError) as e:
+            # Experimental /sample-diagnosis route (unstable). Behavior change: an operational
+            # DB failure now returns HTTP 200 + empty data, the same as /sample (get_samples),
+            # instead of 404. Validation errors and genuine query bugs (ClientError) are not
+            # caught here and keep their existing handling.
             logger.error(
-                "Database connection error while fetching diagnosis samples",
+                "Operational database error while fetching diagnosis samples - returning empty result",
                 error=str(e),
                 error_type=type(e).__name__,
                 filters=filters,
                 offset=offset,
                 limit=limit,
-                exc_info=True,
+                is_operational_db_error=True,
+                aws_cloudwatch_alert=True,
             )
-            raise NotFoundError("Samples")
+            return [], 0
         
     def _validate_identifier_params(self, organization: str, namespace: str, name: str) -> None:
         """

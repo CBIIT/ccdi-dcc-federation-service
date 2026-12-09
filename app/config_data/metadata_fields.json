@@ -65,18 +65,27 @@
         }
       },
       {
-        "path": "associated_diagnosis_categories",
         "harmonized": true,
+        "path": "depositions",
+        "wiki_url": "https://github.com/CBIIT/ccdi-federation-api/wiki/Subject-Metadata-Fields"
+      },
+      {
+        "harmonized": true,
+        "path": "associated_diagnosis_categories",
         "wiki_url": "https://github.com/CBIIT/ccdi-federation-api/wiki/Subject-Metadata-Fields#associated_diagnosis_categories",
         "standard": {
-          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=16607972%20and%20ver_nr=1",
-          "name": "caDSR CDE 16607972 1.00"
+          "name": "caDSR CDE 16607972 1.00",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=16607972%20and%20ver_nr=1"
         }
       },
       {
-        "path": "unharmonized.dcc_sex_at_birth",
         "harmonized": false,
+        "path": "dcc_sex_at_birth",
         "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 7572817 v2.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=7572817%20and%20ver_nr=2"
+        },
         "details": {
           "method": "Mapped",
           "harmonizer": "DomainExpert",
@@ -84,26 +93,17 @@
         }
       },
       {
-        "path": "unharmonized.dcc_associated_diagnosis_categories_<n>",
         "harmonized": false,
+        "path": "dcc_associated_diagnosis_categories_<n>",
         "wiki_url": null,
         "standard": {
-          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=6161017%20and%20ver_nr=1",
-          "name": "caDSR CDE 6161017 v1.0 ICD-O Disease Diagnosis Category"
+          "name": "caDSR CDE 6161017 v1.0 ICD-O Disease Diagnosis Category",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=6161017%20and%20ver_nr=1"
         },
         "details": {
           "method": "Mapped",
           "harmonizer": "diagnosis_classification_system",
           "url_template": "https://clinicalcommons.ccdi.cancer.gov/exploreParticipants?diagnosis_category={value}"
-        }
-      },
-      {
-        "path": "depositions",
-        "harmonized": true,
-        "wiki_url": "https://github.com/CBIIT/ccdi-federation-api/wiki/Subject-Metadata-Fields",
-        "standard": {
-          "url": null,
-          "name": null
         }
       }
     ]
@@ -207,7 +207,8 @@
       },
       {
         "harmonized": true,
-        "path": "anatomical_sites"
+        "path": "anatomical_sites",
+        "wiki_url": "https://github.com/CBIIT/ccdi-federation-api-spec/wiki/Sample-Metadata-Fields#anatomical_sites"
       },
       {
         "harmonized": true,
@@ -219,67 +220,8 @@
         "path": "diagnosis_category",
         "wiki_url": "https://github.com/CBIIT/ccdi-federation-api-spec/wiki/Sample-Metadata-Fields#diagnosis_category",
         "standard": {
-          "name": "caDSR CDE 16607972 v1.0.0",
+          "name": "caDSR CDE 16607972 1.00",
           "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=16607972%20and%20ver_nr=1"
-        }
-      },
-      {
-        "harmonized": false,
-        "path": "unharmonized.dcc_diagnosis_category_<n>",
-        "wiki_url": null,
-        "standard": {
-          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=6161017%20and%20ver_nr=1",
-          "name": "caDSR CDE 6161017 v1.0 ICD-O Disease Diagnosis Category"
-        },
-        "details": {
-          "method": "Mapped",
-          "harmonizer": "diagnosis_classification_system",
-          "url_template": "https://clinicalcommons.ccdi.cancer.gov/exploreParticipants?diagnosis_category={value}"
-        }
-      },
-      {
-        "harmonized": false,
-        "path": "unharmonized.dcc_library_selection",
-        "wiki_url": null,
-        "standard": {
-          "name": "caDSR CDE 6347743 v2.0",
-          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=6347743%20and%20ver_nr=2"
-        }
-      },
-      {
-        "harmonized": false,
-        "path": "unharmonized.dcc_library_strategy",
-        "wiki_url": null,
-        "standard": {
-          "name": "caDSR CDE 6273393 v2.0",
-          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=6273393%20and%20ver_nr=2"
-        }
-      },
-      {
-        "harmonized": false,
-        "path": "unharmonized.dcc_fixation_embedding_method",
-        "wiki_url": null,
-        "standard": {
-          "name": "caDSR CDE 8028962 v3.0",
-          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=8028962%20and%20ver_nr=3"
-        }
-      },
-      {
-        "harmonized": false,
-        "path": "unharmonized.dcc_library_source_molecule",
-        "wiki_url": null,
-        "standard": {
-          "name": "caDSR CDE 15063661 v1.0",
-          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=15063661%20and%20ver_nr=1"
-        }
-      },
-      {
-        "harmonized": false,
-        "path": "unharmonized.dcc_disease_phase",
-        "wiki_url": null,
-        "standard": {
-          "name": "caDSR CDE 12217251 v2.0",
-          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=12217251%20and%20ver_nr=2"
         }
       },
       {
@@ -291,6 +233,65 @@
         "harmonized": true,
         "path": "depositions",
         "wiki_url": "https://github.com/CBIIT/ccdi-federation-api-spec/wiki/Sample-Metadata-Fields"
+      },
+      {
+        "harmonized": false,
+        "path": "dcc_library_selection",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 6347743 v2.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=6347743%20and%20ver_nr=2"
+        }
+      },
+      {
+        "harmonized": false,
+        "path": "dcc_library_strategy",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 6273393 v2.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=6273393%20and%20ver_nr=2"
+        }
+      },
+      {
+        "harmonized": false,
+        "path": "dcc_fixation_embedding_method",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 8028962 v3.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=8028962%20and%20ver_nr=3"
+        }
+      },
+      {
+        "harmonized": false,
+        "path": "dcc_library_source_molecule",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 15063661 v1.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=15063661%20and%20ver_nr=1"
+        }
+      },
+      {
+        "harmonized": false,
+        "path": "dcc_disease_phase",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 12217251 v1.00",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=12217251%20and%20ver_nr=1.0"
+        }
+      },
+      {
+        "harmonized": false,
+        "path": "dcc_diagnosis_category_<n>",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 6161017 v1.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=6161017%20and%20ver_nr=1"
+        },
+        "details": {
+          "method": "Mapped",
+          "harmonizer": "diagnosis_classification_system",
+          "url_template": "https://clinicalcommons.ccdi.cancer.gov/exploreParticipants?diagnosis_category={value}"
+        }
       }
     ]
   },
@@ -339,7 +340,7 @@
       },
       {
         "harmonized": false,
-        "path": "unharmonized.dcc_file_name",
+        "path": "dcc_file_name",
         "wiki_url": null,
         "standard": {
           "name": "caDSR CDE 11284037 v3.0",
@@ -348,38 +349,66 @@
       },
       {
         "harmonized": false,
-        "path": "unharmonized.dcc_file_access",
-        "wiki_url": null
+        "path": "dcc_data_category",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 14824731 v2.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=14824731%20and%20ver_nr=2"
+        }
       },
       {
         "harmonized": false,
-        "path": "unharmonized.dcc_file_type",
-        "wiki_url": null
+        "path": "dcc_file_mapping_level",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 11595478 v1.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=11595478%20and%20ver_nr=1"
+        }
       },
       {
         "harmonized": false,
-        "path": "unharmonized.dcc_data_category",
-        "wiki_url": null
+        "path": "dcc_dcf_indexd_guid",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 14576969 v1.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=14576969%20and%20ver_nr=1"
+        }
       },
       {
         "harmonized": false,
-        "path": "unharmonized.dcc_dcf_indexd_guid",
-        "wiki_url": null
+        "path": "dcc_file_access",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 11555664 v2.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=11555664%20and%20ver_nr=2"
+        }
       },
       {
         "harmonized": false,
-        "path": "unharmonized.dcc_authz",
-        "wiki_url": null
+        "path": "dcc_file_type",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 11416926 v2.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=11416926%20and%20ver_nr=2"
+        }
       },
       {
         "harmonized": false,
-        "path": "unharmonized.dcc_acl",
-        "wiki_url": null
+        "path": "dcc_authz",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 11555664 v2.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=11555664%20and%20ver_nr=2"
+        }
       },
       {
         "harmonized": false,
-        "path": "unharmonized.dcc_file_mapping_level",
-        "wiki_url": null
+        "path": "dcc_acl",
+        "wiki_url": null,
+        "standard": {
+          "name": "caDSR CDE 11555664 v2.0",
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=11555664%20and%20ver_nr=2"
+        }
       }
     ]
   }

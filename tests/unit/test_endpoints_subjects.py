@@ -280,6 +280,24 @@ class TestSubjectEndpoints:
         assert result.values[0].value == "M"
         assert result.values[0].count == 500
 
+    async def test_count_subjects_by_field_rejects_query_params(
+        self, mock_session, mock_settings, mock_allowlist, mock_request
+    ):
+        """Count does not accept query parameters."""
+        mock_request.query_params = {"page": "1"}
+
+        with pytest.raises(HTTPException) as exc_info:
+            await count_subjects_by_field(
+                field="sex",
+                request=mock_request,
+                session=mock_session,
+                settings=mock_settings,
+                allowlist=mock_allowlist,
+                _rate_limit=None,
+            )
+
+        assert exc_info.value.status_code == status.HTTP_400_BAD_REQUEST
+
     async def test_get_subjects_summary_success(
         self, mock_session, mock_settings, mock_allowlist, mock_request
     ):

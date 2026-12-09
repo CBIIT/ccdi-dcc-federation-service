@@ -11,6 +11,7 @@ from app.core.field_mappings import (
     is_null_mapped_value,
     is_database_only_value
 )
+from app.core.sample_unharmonized import is_rejected_harmonized_filter_value
 from app.core.logging import get_logger
 from app.models.dto import Sample
 from app.repositories.sample_converters import node_to_dict
@@ -53,7 +54,9 @@ class SampleDiagnosisSearch:
         if "disease_phase" in filters:
             disease_phase_value = filters["disease_phase"]
             # Validate disease_phase value
-            if is_database_only_value("disease_phase", disease_phase_value) or is_null_mapped_value("disease_phase", disease_phase_value):
+            if is_rejected_harmonized_filter_value(
+                "disease_phase", disease_phase_value, is_database_only_value
+            ) or is_null_mapped_value("disease_phase", disease_phase_value):
                 logger.info("Invalid disease_phase value - returning empty results", value=disease_phase_value)
                 # Check if this is the summary method (no return_total parameter)
                 if "summary" in str(self.__class__.__name__) or not hasattr(self, '_get_samples_by_diagnosis_search'):
@@ -394,7 +397,9 @@ class SampleDiagnosisSearch:
         if "disease_phase" in filters:
             disease_phase_value = filters["disease_phase"]
             # Validate disease_phase value
-            if is_database_only_value("disease_phase", disease_phase_value) or is_null_mapped_value("disease_phase", disease_phase_value):
+            if is_rejected_harmonized_filter_value(
+                "disease_phase", disease_phase_value, is_database_only_value
+            ) or is_null_mapped_value("disease_phase", disease_phase_value):
                 logger.info("Invalid disease_phase value - returning empty results", value=disease_phase_value)
                 return {"counts": {"total": 0}}
             

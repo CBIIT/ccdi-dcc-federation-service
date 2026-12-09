@@ -26,6 +26,7 @@ from app.repositories.subject_diagnosis_cypher import (
     diagnosis_search_predicate,
 )
 from app.core.diagnosis_category import diagnosis_category_filter_db_values
+from app.core.sample_unharmonized import is_rejected_harmonized_filter_value
 from app.repositories.sample_helpers import SD_CAT_MARKER, sequencing_file_by_index
 from app.repositories.sample_unharmonized_filters import (
     SEQUENCING_DCC_FILTERS,
@@ -476,9 +477,11 @@ class SampleQueryCases:
                 if field == "disease_phase":
                     # Reject DB-only spellings (e.g. Not Applicable, Recurrent Disease);
                     # clients must filter by API PVs (Unknown, Relapse).
-                    if is_database_only_value("disease_phase", value):
+                    if is_rejected_harmonized_filter_value(
+                        "disease_phase", value, is_database_only_value
+                    ):
                         logger.info(
-                            "Case 3: Invalid disease_phase filter (database-only), returning empty results",
+                            "Case 3: Invalid disease_phase filter, returning empty results",
                             disease_phase=value,
                         )
                         if return_total:
@@ -581,9 +584,10 @@ class SampleQueryCases:
                     continue
 
                 if field == "library_selection_method":
-                    # Check if value is a database-only value
-                    if is_database_only_value("library_selection_method", value):
-                        logger.info("Case 3: Invalid library_selection_method value (database-only), returning empty results", library_selection_method=value)
+                    if is_rejected_harmonized_filter_value(
+                        "library_selection_method", value, is_database_only_value
+                    ) or is_null_mapped_value("library_selection_method", value):
+                        logger.info("Case 3: Invalid library_selection_method value, returning empty results", library_selection_method=value)
                         if return_total:
                             return ([], 0)
                         return []
@@ -596,9 +600,10 @@ class SampleQueryCases:
                         params[param_name] = value
                         sf_conditions.append(f"sf.library_selection = ${param_name}")
                 elif field == "library_strategy":
-                    # Check if value is a database-only value (e.g., "Archer Fusion")
-                    if is_database_only_value("library_strategy", value):
-                        logger.info("Case 3: Invalid library_strategy value (database-only), returning empty results", library_strategy=value)
+                    if is_rejected_harmonized_filter_value(
+                        "library_strategy", value, is_database_only_value
+                    ):
+                        logger.info("Case 3: Invalid library_strategy value, returning empty results", library_strategy=value)
                         if return_total:
                             return ([], 0)
                         return []
@@ -633,11 +638,11 @@ class SampleQueryCases:
                         params[param_name] = reverse_mapped if reverse_mapped else value
                         sf_conditions.append(f"sf.library_source_material = ${param_name}")
                 elif field == "specimen_molecular_analyte_type":
-                    # Reject DB-only spellings (e.g. Total RNA) and null-mapped values
-                    # (e.g. Not Reported) — clients must filter by API PVs (RNA, DNA, …).
-                    if is_database_only_value("specimen_molecular_analyte_type", value) or is_null_mapped_value(
-                        "specimen_molecular_analyte_type", value
-                    ):
+                    # Reject DB-only spellings, attrs passthrough, and null-mapped
+                    # values (e.g. Not Reported). Clients filter by API PVs (RNA, DNA, …).
+                    if is_rejected_harmonized_filter_value(
+                        "specimen_molecular_analyte_type", value, is_database_only_value
+                    ) or is_null_mapped_value("specimen_molecular_analyte_type", value):
                         logger.info(
                             "Case 3: Invalid specimen_molecular_analyte_type filter, returning empty results",
                             specimen_molecular_analyte_type=value,
@@ -665,12 +670,14 @@ class SampleQueryCases:
             pf_parts = []
             if "preservation_method" in categorized["pathology_file"]:
                 preservation_value = categorized["pathology_file"]["preservation_method"]
-                # Reject DB-only spellings (e.g. Cytospin Slide, Other); "Unknown" is
-                # null-mapped for responses but is a valid API filter, so only
-                # is_database_only_value gates this -- not is_null_mapped_value.
-                if is_database_only_value("preservation_method", preservation_value):
+                # Reject DB-only spellings (e.g. Cytospin Slide, Other) and attrs
+                # passthrough (e.g. Fixation). "Unknown" is null-mapped for responses
+                # but is a valid API filter, so is_null_mapped_value does not gate this.
+                if is_rejected_harmonized_filter_value(
+                    "preservation_method", preservation_value, is_database_only_value
+                ):
                     logger.info(
-                        "Case 3: Invalid preservation_method filter (database-only), returning empty results",
+                        "Case 3: Invalid preservation_method filter, returning empty results",
                         preservation_method=preservation_value,
                     )
                     if return_total:

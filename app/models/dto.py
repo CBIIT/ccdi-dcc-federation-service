@@ -295,14 +295,15 @@ class DiagnosisField(BaseModel):
 class ValueField(BaseModel):
     """Simple field with value attribute.
 
-    value is null only when the field carries ancestors and the unharmonized
-    file maps the raw value to null (e.g. library_selection_method cDNA).
+    A harmonized field that maps to null (null-mapping or attrs passthrough) is
+    omitted as a plain null. ``ancestors`` is set only when ``value`` is a
+    non-null harmonized value transformed from an unharmonized raw spelling.
     """
-    value: Optional[str] = Field(..., description="Field value (null when the file maps the raw value to null)")
+    value: Optional[str] = Field(..., description="Harmonized field value")
     ancestors: Optional[List[str]] = Field(
         default=None,
         exclude_if=lambda v: v is None,
-        description="Present when this value was transformed from an unharmonized field",
+        description="Present when this non-null value was transformed from an unharmonized field",
     )
 
 class IntegerValueField(BaseModel):

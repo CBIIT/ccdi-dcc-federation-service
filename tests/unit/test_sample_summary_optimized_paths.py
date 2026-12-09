@@ -357,7 +357,7 @@ class TestReverseQuery:
         mock_session.run.assert_not_called()
 
     async def test_reverse_query_not_reported_library_source_uses_in(self, repository, mock_session):
-        """'Not Reported' reverse-maps to Other + Not Reported and uses IN."""
+        """'Not Reported' reverse-maps to Other + Not Reported + Not Applicable and uses IN."""
         mock_record = {"total_count": 12}
         mock_session.run = AsyncMock(return_value=make_single_result(mock_record))
 
@@ -368,7 +368,7 @@ class TestReverseQuery:
         query = mock_session.run.call_args[0][0]
         params = mock_session.run.call_args[0][1]
         assert "sf.library_source_material IN $" in query
-        assert ["Other", "Not Reported"] in params.values()
+        assert ["Other", "Not Reported", "Not Applicable"] in params.values()
 
     async def test_reverse_query_db_only_library_strategy(self, repository, mock_session):
         """'Archer Fusion' is a DB-only value → returns 0 without session."""
@@ -435,3 +435,28 @@ class TestReverseQuery:
         )
         assert result == {"counts": {"total": 0}}
         mock_session.run.assert_not_called()
+
+    async def test_reverse_query_rejects_attrs_passthrough(self, repository, mock_session):
+        """Passthrough raws are not harmonized filters on the reverse summary path."""
+        for filters in (
+            {"library_selection_method": "Restriction Digest"},
+            {"library_selection_method": "cDNA"},
+            {"library_strategy": "scRNA-Seq"},
+        ):
+            mock_session.run.reset_mock()
+            result = await repository._get_samples_summary_reverse_query(filters)
+            assert result == {"counts": {"total": 0}}
+            mock_session.run.assert_not_called()
+
+    async def test_summary_rejects_passthrough_on_general_path(self, repository, mock_session):
+        """Passthrough rejection on the general summary builder, not only the reverse path."""
+        for filters in (
+            {"library_selection_method": "Restriction Digest", "tissue_type": "Tumor"},
+            {"library_selection_method": "cDNA", "tissue_type": "Tumor"},
+            {"library_strategy": "scRNA-Seq", "tissue_type": "Tumor"},
+            {"preservation_method": "Fixation"},
+        ):
+            mock_session.run.reset_mock()
+            result = await repository.get_samples_summary(filters)
+            assert result == {"counts": {"total": 0}}
+            mock_session.run.assert_not_called()

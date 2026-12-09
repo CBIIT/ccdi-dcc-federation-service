@@ -18,17 +18,28 @@ from app.core.field_mappings import (
     build_invalid_value_filter,
     build_invalid_value_list_filter,
     get_mapped_db_values,
-    is_null_mapped_value,
     load_sequencing_file_enum,
     map_field_value,
 )
 from app.core.logging import get_logger
+from app.core.sample_unharmonized import sample_attrs_passthrough_keys
 from app.models.errors import UnsupportedFieldError
 
 logger = get_logger(__name__)
 
 _HARMONIZED_PVS_SORTED: list[str] = sorted(HARMONIZED_DIAGNOSIS_CATEGORIES)
 _HARMONIZED_PVS_LOWER: list[str] = [pv.lower() for pv in _HARMONIZED_PVS_SORTED]
+
+
+def trimmed_value_collect(node_field: str) -> str:
+    """Cypher list of a pair's distinct non-null values, each as ``trim(toString(...))``.
+
+    map_field_value strips a DB value before mapping it, and the /sample list is built with
+    it. The count's exact-match CASE mapping, null_mappings filter, and mapped-value IN
+    check must see the same trimmed value, or a padded value (e.g. 'Archer Fusion ')
+    would be counted under its raw spelling while the list shows the mapped value.
+    """
+    return f"[raw IN collect(DISTINCT {node_field}) WHERE raw IS NOT NULL | trim(toString(raw))]"
 
 
 def check_count_invariant(total: int, values_sum: int, missing: int) -> list[str]:
@@ -250,7 +261,7 @@ class SampleCount:
                 OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT sf.library_source_molecule) as molecule_values
+                     {trimmed_value_collect('sf.library_source_molecule')} as molecule_values
                 WITH sample_id, study_id, molecule_values,
                      // Filter to only mapped DB values using parameterized query
                      [val IN molecule_values WHERE val IS NOT NULL AND val IN $mapped_db_values] as mapped_db_values_list,
@@ -335,7 +346,7 @@ class SampleCount:
                 OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH sample_id, study_id, field_values,
                      // Map DB→API (e.g. Other → Not Reported), then keep valid enum values
                      [val IN [raw_val IN field_values WHERE raw_val IS NOT NULL | {mapped_expr}]
@@ -387,7 +398,7 @@ class SampleCount:
                 OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH sample_id, study_id, field_values,
                      [val IN field_values WHERE val IS NOT NULL
                       AND {invalid_list_filter}] as valid_values,
@@ -427,7 +438,15 @@ class SampleCount:
                             # - Total: all samples with study paths
                             # - Missing: samples without valid values (no sequencing_file or all invalid)
                             # - Values: samples with valid values, grouped by strategy
+                            # Exclude attrs-listed passthrough raw values from harmonized aggregates.
                             invalid_list_filter = build_invalid_value_list_filter(field)
+                            params["unharmonized_passthrough"] = list(
+                                sample_attrs_passthrough_keys(field)
+                            )
+                            # Map DB→API before dedup so two raw spellings that collapse
+                            # to one API value (Archer Fusion and Other → Other) count once.
+                            case_statement = build_case_mapping_statement(field, "toString(val)")
+                            value_expr = case_statement if case_statement else "toString(val)"
                             cypher = f"""
                 MATCH (sa:sample)
                 WHERE sa.sample_id IS NOT NULL
@@ -443,14 +462,16 @@ class SampleCount:
                 OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH sample_id, study_id, field_values,
                      // For VALUES: Filter for valid values (not null, not empty, not -999)
                      [val IN field_values WHERE val IS NOT NULL
-                      AND {invalid_list_filter}] as valid_values,
-                     // For MISSING: Check if no valid values exist
+                      AND {invalid_list_filter}
+                      AND NOT trim(toString(val)) IN $unharmonized_passthrough] as valid_values,
+                     // For MISSING: Check if no valid harmonized values exist
                      CASE WHEN size([val IN field_values WHERE val IS NOT NULL
-                                     AND {invalid_list_filter}]) = 0
+                                     AND {invalid_list_filter}
+                                     AND NOT trim(toString(val)) IN $unharmonized_passthrough]) = 0
                           THEN 1 ELSE 0 END as is_missing
                 // Calculate total and missing counts (aggregate across all samples)
                 WITH count(*) as total,
@@ -466,9 +487,11 @@ class SampleCount:
                      total, missing,
                      CASE WHEN size(sample_data.valid_values) = 0 THEN [null] ELSE sample_data.valid_values END as values_to_unwind
                 UNWIND values_to_unwind as val
-                WITH sample_id, study_id, toString(val) as value, total, missing
+                WITH sample_id, study_id, val, total, missing
                 WHERE val IS NOT NULL  // Filter out the null placeholder rows
-                // Deduplicate by (sample_id, study_id, value) before counting
+                // Map raw DB value -> API value, then dedup by (sample_id, study_id, api_value).
+                WITH sample_id, study_id, {value_expr} as value, total, missing
+                WHERE value IS NOT NULL
                 WITH DISTINCT sample_id, study_id, value, total, missing
                 WITH value, count(*) as count, total, missing
                 RETURN value, count, total, missing
@@ -486,7 +509,14 @@ class SampleCount:
                             # - Missing: samples without valid values (no sequencing_file or all invalid)
                             # - Values: samples with valid values, grouped by selection method
                             # Constraint: Total ≤ Values_sum + Missing
+                            # Exclude attrs-listed passthrough raw values from harmonized aggregates.
                             invalid_list_filter = build_invalid_value_list_filter(field)
+                            params["unharmonized_passthrough"] = list(
+                                sample_attrs_passthrough_keys(field)
+                            )
+                            # Map DB→API before dedup (PolyA and the API spelling count once).
+                            case_statement = build_case_mapping_statement(field, "toString(val)")
+                            value_expr = case_statement if case_statement else "toString(val)"
                             cypher = f"""
                 MATCH (sa:sample)
                 WHERE sa.sample_id IS NOT NULL
@@ -502,14 +532,16 @@ class SampleCount:
                 OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH sample_id, study_id, field_values,
                      // For VALUES: Filter for valid values (not null, not empty, not -999, not null_mappings)
                      [val IN field_values WHERE val IS NOT NULL
-                      AND {invalid_list_filter}] as valid_values,
-                     // For MISSING: Check if no valid values exist
+                      AND {invalid_list_filter}
+                      AND NOT trim(toString(val)) IN $unharmonized_passthrough] as valid_values,
+                     // For MISSING: Check if no valid harmonized values exist
                      CASE WHEN size([val IN field_values WHERE val IS NOT NULL
-                                     AND {invalid_list_filter}]) = 0
+                                     AND {invalid_list_filter}
+                                     AND NOT trim(toString(val)) IN $unharmonized_passthrough]) = 0
                           THEN 1 ELSE 0 END as is_missing
                 // Calculate total and missing counts (aggregate across all samples)
                 WITH count(*) as total,
@@ -525,9 +557,11 @@ class SampleCount:
                      total, missing,
                      CASE WHEN size(sample_data.valid_values) = 0 THEN [null] ELSE sample_data.valid_values END as values_to_unwind
                 UNWIND values_to_unwind as val
-                WITH sample_id, study_id, toString(val) as value, total, missing
+                WITH sample_id, study_id, val, total, missing
                 WHERE val IS NOT NULL  // Filter out the null placeholder rows
-                // Deduplicate by (sample_id, study_id, value) before counting
+                // Map raw DB value -> API value, then dedup by (sample_id, study_id, api_value).
+                WITH sample_id, study_id, {value_expr} as value, total, missing
+                WHERE value IS NOT NULL
                 WITH DISTINCT sample_id, study_id, value, total, missing
                 WITH value, count(*) as count, total, missing
                 RETURN value, count, total, missing
@@ -555,6 +589,9 @@ class SampleCount:
                     # ("WITH ...,  as value"). With no mappings the raw value IS the API value,
                     # so dedup on it directly (equivalent to the pre-mapping behaviour).
                     value_expr = case_statement if case_statement else "toString(val)"
+                    params["unharmonized_passthrough"] = list(
+                        sample_attrs_passthrough_keys(field)
+                    )
                     cypher = f"""
                 MATCH (sa:sample)
                 WHERE sa.sample_id IS NOT NULL
@@ -570,14 +607,16 @@ class SampleCount:
                 OPTIONAL MATCH (pf:pathology_file)-[:of_pathology_file]->(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH sample_id, study_id, field_values,
                      // For VALUES: Filter for valid values (not null, not empty, not -999)
                      [val IN field_values WHERE val IS NOT NULL
-                      AND {invalid_list_filter}] as valid_values,
-                     // For MISSING: Check if no valid values exist
+                      AND {invalid_list_filter}
+                      AND NOT trim(toString(val)) IN $unharmonized_passthrough] as valid_values,
+                     // For MISSING: Check if no valid harmonized values exist
                      CASE WHEN size([val IN field_values WHERE val IS NOT NULL
-                                     AND {invalid_list_filter}]) = 0
+                                     AND {invalid_list_filter}
+                                     AND NOT trim(toString(val)) IN $unharmonized_passthrough]) = 0
                           THEN 1 ELSE 0 END as is_missing
                 // Calculate total and missing counts (aggregate across all samples)
                 WITH count(*) as total,
@@ -737,48 +776,16 @@ class SampleCount:
                     if not value or count == 0:
                         continue
 
-                    # specimen_molecular_analyte_type, preservation_method, and
-                    # library_source_material are mapped to the API value IN Cypher and
-                    # deduped by (sample, study, api_value); raw null-mapped values were
-                    # already excluded in the query. So take the value as-is and do NOT
-                    # re-apply map_field_value / is_null_mapped_value here — preservation's
-                    # "Unknown" API bucket (from Cytospin Slide/Other) collides with its
-                    # "Unknown" null_mapping and would otherwise be wrongly dropped.
-                    if field in (
-                        "specimen_molecular_analyte_type",
-                        "preservation_method",
-                        "library_source_material",
-                    ):
-                        mapped_value = value  # Already mapped + null-filtered in Cypher
-                    else:
-                        mapped_value = map_field_value(field, value)
-                        # Explicitly filter values in null_mappings — counted as missing, not a bucket.
-                        if is_null_mapped_value(field, value):
-                            continue
-
-                    # If mapping returns None, skip this value (it should be counted as missing).
-                    if mapped_value is None:
-                        continue
-
-                    mapped_counts[mapped_value] = mapped_counts.get(mapped_value, 0) + count
+                    # Every combined query maps to the API value in Cypher and dedupes
+                    # by (sample, study, api_value). Take the value as-is. Re-applying
+                    # map_field_value would drop preservation's "Unknown" bucket, which
+                    # collides with that field's null_mapping.
+                    mapped_counts[value] = mapped_counts.get(value, 0) + count
 
                 counts.extend(
                     {"value": value, "count": count}
                     for value, count in mapped_counts.items()
                 )
-                counts.sort(key=lambda x: (-x["count"], x["value"]))
-
-                # Aggregate counts for fields where multiple DB values map to the same API value
-                aggregated_counts = {}
-                for item in counts:
-                    val = item["value"]
-                    cnt = item["count"]
-                    if val in aggregated_counts:
-                        aggregated_counts[val] += cnt
-                    else:
-                        aggregated_counts[val] = cnt
-                # Rebuild counts list and sort
-                counts = [{"value": val, "count": cnt} for val, cnt in aggregated_counts.items()]
                 counts.sort(key=lambda x: (-x["count"], x["value"]))
             else:
                 # If records is empty, all samples have no valid values
@@ -792,6 +799,10 @@ class SampleCount:
                 # Use the same logic as the combined query but without UNWIND
                 # Determine the node and field based on field name
                 invalid_list_filter = build_invalid_value_list_filter(field)
+                # Same attrs-passthrough exclusion as the combined query (may be empty).
+                params["unharmonized_passthrough"] = list(
+                    sample_attrs_passthrough_keys(field)
+                )
                 # For combined queries, we know the field structure:
                 # - library_source_material, library_strategy, library_selection_method, specimen_molecular_analyte_type: sequencing_file (sf)
                 # - preservation_method: pathology_file (pf)
@@ -835,10 +846,11 @@ class SampleCount:
                 OPTIONAL MATCH ({node_alias}:{node_type}){relationship}(sa)
                 WITH toString(sa.sample_id) AS sample_id,
                      toString(st.study_id) AS study_id,
-                     collect(DISTINCT {node_field}) as field_values
+                     {trimmed_value_collect(node_field)} as field_values
                 WITH count(*) as total,
                      sum(CASE WHEN size([val IN field_values WHERE val IS NOT NULL
-                                         AND {invalid_list_filter}]) = 0
+                                         AND {invalid_list_filter}
+                                         AND NOT trim(toString(val)) IN $unharmonized_passthrough]) = 0
                               THEN 1 ELSE 0 END) as missing
                 RETURN total, missing
                 """.strip()

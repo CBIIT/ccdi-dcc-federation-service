@@ -6,6 +6,7 @@ details block. A missing or malformed file yields no entries and one warning.
 
 import json
 import logging
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,54 @@ _PLACEHOLDERS = {"", "string"}
 def clear_sample_unharmonized_cache() -> None:
     """Drop the cached attributes file so the next call reads it again."""
     _load_sample_unharmonized_attrs.cache_clear()
+    sample_attrs_passthrough_keys.cache_clear()
+
+
+@lru_cache(maxsize=8)
+def sample_attrs_passthrough_keys(field: str) -> tuple[str, ...]:
+    """Attrs keys that pass through unchanged (unharmonized; exclude from harmonized aggregates).
+
+    Mapped attrs keys (e.g. ``PolyA`` → ``Poly-A Enriched Genomic Library``) are
+    not returned — those still contribute their mapped PV to count/summary.
+    """
+    # Local import avoids a field_mappings ↔ sample_unharmonized cycle at module load.
+    from app.core.field_mappings import map_field_value
+
+    if field not in SAMPLE_UNHARMONIZED_FIELDS:
+        return ()
+    field_map = _load_sample_unharmonized_attrs().get(field)
+    if not isinstance(field_map, dict):
+        return ()
+    keys: list[str] = []
+    for raw in field_map:
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        stripped = raw.strip()
+        if map_field_value(field, stripped) == stripped:
+            keys.append(stripped)
+    return tuple(keys)
+
+
+def is_sample_attrs_passthrough(field: str, raw_value: Any) -> bool:
+    """True when ``raw_value`` is an attrs-listed passthrough (harmonized aggregate exclude)."""
+    if not isinstance(raw_value, str):
+        return False
+    return raw_value.strip() in sample_attrs_passthrough_keys(field)
+
+
+def is_rejected_harmonized_filter_value(
+    field: str,
+    value: Any,
+    database_only: Callable[[str, Any], bool],
+) -> bool:
+    """True when ``value`` must not be used as a harmonized API filter for ``field``.
+
+    Rejects database-only spellings and attrs-listed passthrough values.
+    Callers pass their module-level ``is_database_only_value`` so a test patch
+    of that name still applies. Passthrough raws appear only under
+    ``metadata.unharmonized.dcc_*``; clients filter them via those keys.
+    """
+    return database_only(field, value) or is_sample_attrs_passthrough(field, value)
 
 
 @lru_cache(maxsize=1)
@@ -99,14 +148,19 @@ def _kept_string(value: Any) -> str | None:
     return None
 
 
-def _build_url(url: Any, harmonized_value: str) -> str | None:
+def _build_url(url: Any, raw_value: str) -> str | None:
+    """Fill the query parameter after the last ``=`` with the raw DB value.
+
+    Clinical Commons / explore links for unharmonized entries should filter on
+    the source spelling (``value``), not the mapped PV.
+    """
     kept = _kept_string(url)
     if kept is None:
         return None
     if "=" not in kept:
         return kept
     base = kept[: kept.rindex("=") + 1]
-    return base + quote(harmonized_value, safe="")
+    return base + quote(raw_value, safe="")
 
 
 def build_sample_unharmonized_entry(
@@ -114,55 +168,63 @@ def build_sample_unharmonized_entry(
 ) -> dict[str, Any] | None:
     """Return one unharmonized entry, or None when the gate fails.
 
-    The gate requires a stripped raw value that is an exact key in the file and
-    a harmonized value different from that stripped raw value. A harmonized
-    value of None is allowed (the file maps the raw value to null, e.g.
-    cDNA). The URL is then the file's URL as written, with nothing appended.
+    Emit when the stripped raw value is listed in the attrs file **or** the
+    harmonized value differs from that raw value (including ``None`` for
+    null-mappings). Attrs-listed passthrough values (e.g. Restriction Digest)
+    therefore get an entry. Transforms missing from the file still emit with
+    ``details.method = "Mapped"``.
     """
     if field not in SAMPLE_UNHARMONIZED_FIELDS:
         return None
     if not isinstance(raw_value, str):
         return None
     raw = raw_value.strip()
-    if not raw or harmonized_value == raw:
+    if not raw:
         return None
 
-    field_map = _load_sample_unharmonized_attrs().get(field)
-    if not isinstance(field_map, dict) or raw not in field_map:
+    loaded = _load_sample_unharmonized_attrs().get(field)
+    if loaded is not None and not isinstance(loaded, dict):
+        # Malformed level-1 value (warned at load); do not emit for this field.
         return None
-    entry = field_map[raw]
-    if not isinstance(entry, dict):
-        logger.warning(
-            "Skipping sample unharmonized entry %s.%s: entry must be an object",
-            field,
-            raw,
-        )
+    field_map: dict[str, Any] = loaded if isinstance(loaded, dict) else {}
+    in_attrs = raw in field_map
+    transformed = harmonized_value != raw
+    if not in_attrs and not transformed:
         return None
 
     built: dict[str, Any] = {"value": raw}
-    comment = _kept_string(entry.get("comment"))
-    if comment is not None:
-        built["comment"] = comment
-    owned = entry.get("owned")
-    if isinstance(owned, bool):
-        built["owned"] = owned
 
-    details_src = entry.get("details")
-    details: dict[str, str] = {}
-    if isinstance(details_src, dict):
-        method = _kept_string(details_src.get("method"))
-        harmonizer = _kept_string(details_src.get("harmonizer"))
-        url = (
-            _build_url(details_src.get("url"), harmonized_value)
-            if harmonized_value is not None
-            else _kept_string(details_src.get("url"))
-        )
-        if method is not None:
-            details["method"] = method
-        if harmonizer is not None:
-            details["harmonizer"] = harmonizer
-        if url is not None:
-            details["url"] = url
-    if details:
-        built["details"] = details
-    return built
+    if in_attrs:
+        entry = field_map[raw]
+        if not isinstance(entry, dict):
+            logger.warning(
+                "Skipping sample unharmonized entry %s.%s: entry must be an object",
+                field,
+                raw,
+            )
+            return None
+        comment = _kept_string(entry.get("comment"))
+        if comment is not None:
+            built["comment"] = comment
+        owned = entry.get("owned")
+        if isinstance(owned, bool):
+            built["owned"] = owned
+
+        details_src = entry.get("details")
+        details: dict[str, str] = {}
+        if isinstance(details_src, dict):
+            method = _kept_string(details_src.get("method"))
+            harmonizer = _kept_string(details_src.get("harmonizer"))
+            url = _build_url(details_src.get("url"), raw)
+            if method is not None:
+                details["method"] = method
+            if harmonizer is not None:
+                details["harmonizer"] = harmonizer
+            if url is not None:
+                details["url"] = url
+        if details:
+            built["details"] = details
+        return built
+
+    # Transformed but not in the attrs file: still expose the raw value.
+    return {"value": raw, "details": {"method": "Mapped"}}

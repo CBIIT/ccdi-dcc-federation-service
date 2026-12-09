@@ -161,6 +161,20 @@ class TestSpecializedQueries:
             result = await repository._get_samples_by_sequencing_file_filters(filters, offset=0, limit=20)
             assert result == []
             assert not mock_session.run.called
+
+    async def test_sequencing_file_filters_reject_attrs_passthrough(self, repository, mock_session):
+        """Attrs passthrough is not a harmonized filter on the sequencing-file path."""
+        for filters in (
+            {"library_selection_method": "Restriction Digest"},
+            {"library_selection_method": "cDNA"},
+            {"library_strategy": "scRNA-Seq"},
+        ):
+            mock_session.run.reset_mock()
+            result = await repository._get_samples_by_sequencing_file_filters(
+                filters, offset=0, limit=20
+            )
+            assert result == []
+            assert not mock_session.run.called
     
     async def test_get_samples_by_sequencing_file_filters_specimen_molecular_analyte_type(self, repository, mock_session):
         """Test _get_samples_by_sequencing_file_filters with specimen_molecular_analyte_type."""
@@ -381,6 +395,14 @@ class TestSpecializedQueries:
                 assert params.get('offset') == 10, "offset should be 10"
                 assert params.get('limit') == 5, "limit should be 5"
     
+    async def test_pathology_file_filters_reject_preservation_passthrough(self, repository, mock_session):
+        """Attrs passthrough is not a harmonized preservation_method filter."""
+        result = await repository._get_samples_by_pathology_file_filters(
+            {"preservation_method": "Fixation"}, offset=0, limit=20
+        )
+        assert result == []
+        assert not mock_session.run.called
+
     async def test_get_samples_by_pathology_file_filters_preservation_method(self, repository, mock_session):
         """Test _get_samples_by_pathology_file_filters with preservation_method."""
         async def async_gen():

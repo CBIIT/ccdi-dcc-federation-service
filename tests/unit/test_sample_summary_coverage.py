@@ -456,15 +456,25 @@ class TestGetSamplesSummaryCoverage:
         # Standard query should be used (preservation_method not in allowed_with_diagnosis_summary)
         assert mock_session.run.called
 
-    async def test_get_samples_summary_diagnosis_only_current_behavior(self, repository, mock_session):
-        """Document current diagnosis-only summary behavior (returns empty summary)."""
-        mock_session.run = AsyncMock()
+    async def test_get_samples_summary_diagnosis_only_queries_with_diagnosis_predicate(self, repository, mock_session):
+        """diagnosis alone runs the diagnosis-only query (it used to return 0 without querying)."""
+        async def async_gen():
+            yield {"total_count": 7}
+
+        mock_result = AsyncMock()
+        mock_result.__aiter__ = Mock(return_value=async_gen())
+        mock_result.consume = AsyncMock()
+        mock_session.run = AsyncMock(return_value=mock_result)
+
         result = await repository.get_samples_summary({"diagnosis": "Neuroblastoma"})
-        assert result == {"counts": {"total": 0}}
-        mock_session.run.assert_not_called()
+
+        assert result == {"counts": {"total": 7}}
+        cypher_query = mock_session.run.call_args[0][0]
+        assert "trim(toString(dx.diagnosis))" in cypher_query
+        assert "'see diagnosis_comment'" in cypher_query
 
     async def test_get_samples_summary_diagnosis_with_tumor_grade_and_anatomical_sites_string(self, repository, mock_session):
-        """Test diagnosis-node filters + anatomical_sites string use standard query path."""
+        """diagnosis + tumor_grade + anatomical_sites (string) use the general path with all three checks."""
         async def async_gen():
             yield {"total_count": 9}
 
@@ -481,11 +491,12 @@ class TestGetSamplesSummaryCoverage:
 
         assert result == {"counts": {"total": 9}}
         cypher_query = mock_session.run.call_args[0][0]
-        # Standard branch uses explicit diagnosis node alias "dx"
-        assert "OPTIONAL MATCH (sa)<-[:of_diagnosis]-(dx:diagnosis)" in cypher_query
+        assert "size([d IN all_diagnoses WHERE" in cypher_query
+        assert "d.diagnosis = $" in cypher_query
+        assert "any(tok IN coalesce(sa.anatomic_site, []) WHERE" in cypher_query
 
     async def test_get_samples_summary_diagnosis_with_tumor_grade_and_anatomical_sites_list(self, repository, mock_session):
-        """Test diagnosis-node filters + anatomical_sites list use standard query path."""
+        """diagnosis + tumor_grade + anatomical_sites (list) use the general path with all three checks."""
         async def async_gen():
             yield {"total_count": 12}
 
@@ -502,11 +513,23 @@ class TestGetSamplesSummaryCoverage:
 
         assert result == {"counts": {"total": 12}}
         cypher_query = mock_session.run.call_args[0][0]
-        assert "OPTIONAL MATCH (sa)<-[:of_diagnosis]-(dx:diagnosis)" in cypher_query
+        assert "size([d IN all_diagnoses WHERE" in cypher_query
+        assert "d.diagnosis = $" in cypher_query
+        assert cypher_query.count("any(tok IN coalesce(sa.anatomic_site, []) WHERE") == 2
 
     async def test_get_samples_summary_diagnosis_with_empty_anatomical_sites_string(self, repository, mock_session):
-        """Test diagnosis + empty anatomical_sites string follows current no-results behavior."""
-        mock_session.run = AsyncMock()
+        """diagnosis + empty anatomical_sites runs a valid query with both checks.
+
+        The API (get_sample_filters) drops empty anatomical_sites before the repository,
+        so this input only arrives on direct calls; the list repository treats it the same way.
+        """
+        async def async_gen():
+            yield {"total_count": 0}
+
+        mock_result = AsyncMock()
+        mock_result.__aiter__ = Mock(return_value=async_gen())
+        mock_result.consume = AsyncMock()
+        mock_session.run = AsyncMock(return_value=mock_result)
 
         result = await repository.get_samples_summary({
             "diagnosis": "Neuroblastoma",
@@ -514,11 +537,23 @@ class TestGetSamplesSummaryCoverage:
         })
 
         assert result == {"counts": {"total": 0}}
-        mock_session.run.assert_not_called()
+        cypher_query = mock_session.run.call_args[0][0]
+        assert "d.diagnosis = $" in cypher_query
+        assert "any(tok IN coalesce(sa.anatomic_site, []) WHERE" in cypher_query
 
     async def test_get_samples_summary_diagnosis_with_whitespace_anatomical_sites_string(self, repository, mock_session):
-        """Test diagnosis + whitespace anatomical_sites string follows current no-results behavior."""
-        mock_session.run = AsyncMock()
+        """diagnosis + whitespace anatomical_sites runs a valid query with both checks.
+
+        The API (get_sample_filters) drops whitespace anatomical_sites before the repository,
+        so this input only arrives on direct calls; the list repository treats it the same way.
+        """
+        async def async_gen():
+            yield {"total_count": 0}
+
+        mock_result = AsyncMock()
+        mock_result.__aiter__ = Mock(return_value=async_gen())
+        mock_result.consume = AsyncMock()
+        mock_session.run = AsyncMock(return_value=mock_result)
 
         result = await repository.get_samples_summary({
             "diagnosis": "Neuroblastoma",
@@ -526,7 +561,39 @@ class TestGetSamplesSummaryCoverage:
         })
 
         assert result == {"counts": {"total": 0}}
-        mock_session.run.assert_not_called()
+        cypher_query = mock_session.run.call_args[0][0]
+        assert "d.diagnosis = $" in cypher_query
+        assert "any(tok IN coalesce(sa.anatomic_site, []) WHERE" in cypher_query
+
+    @pytest.mark.parametrize(
+        "sites",
+        ["C71.9 : Brain, NOS", ["C71.9 : Brain, NOS", "C80 : UNKNOWN PRIMARY SITE"]],
+    )
+    async def test_get_samples_summary_general_path_keeps_anatomical_sites_where(self, repository, mock_session, sites):
+        """The early-WHERE splice swaps only its leading WHERE for AND.
+
+        Replacing every WHERE also hit the anatomical_sites any(tok IN ... WHERE ...)
+        and Memgraph rejected the query ("ANY(...) requires a WHERE predicate").
+        """
+        async def async_gen():
+            yield {"total_count": 4}
+
+        mock_result = AsyncMock()
+        mock_result.__aiter__ = Mock(return_value=async_gen())
+        mock_result.consume = AsyncMock()
+        mock_session.run = AsyncMock(return_value=mock_result)
+
+        result = await repository.get_samples_summary({
+            # preservation_method keeps this on the general path.
+            "anatomical_sites": sites,
+            "preservation_method": "FFPE",
+        })
+
+        assert result == {"counts": {"total": 4}}
+        cypher_query = mock_session.run.call_args[0][0]
+        site_count = 1 if isinstance(sites, str) else len(sites)
+        assert cypher_query.count("any(tok IN coalesce(sa.anatomic_site, []) WHERE") == site_count
+        assert "any(tok IN coalesce(sa.anatomic_site, []) AND" not in cypher_query
 
     async def test_get_samples_summary_recent_tumor_grade_and_tumor_classification(self, repository, mock_session):
         """Coverage for recent API combo: tumor_grade + tumor_classification."""

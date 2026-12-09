@@ -19,6 +19,11 @@ logger = get_logger(__name__)
 
 TIMEOUT_MESSAGE = "Request Timeout."
 
+# Strong references to cleanup tasks started after a timeout response. The event loop
+# keeps only weak references to tasks, so an unreferenced cleanup task could be
+# garbage-collected before it cancels the inner request. Each task removes itself when done.
+_retiring: set[asyncio.Task] = set()
+
 
 def timeout_error_body(method: str) -> bytes:
     """Errors envelope for a request that exceeded the app timeout."""
@@ -92,33 +97,39 @@ class RequestTimeoutMiddleware:
         async with send_lock:
             timed_out = True
             started = response_started
-        if started:
-            # Headers are already out. Uvicorn closes the connection here.
-            logger.warning(
-                "Request exceeded timeout after the response had started",
-                method=scope.get("method"),
-                path=scope.get("path"),
-                timeout_seconds=self.timeout_seconds,
-            )
-        else:
-            logger.warning(
-                "Request exceeded timeout; returning timeout error",
-                method=scope.get("method"),
-                path=scope.get("path"),
-                timeout_seconds=self.timeout_seconds,
-            )
-            body = timeout_error_body(scope.get("method") or "GET")
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": 404,
-                    "headers": [
-                        (b"content-type", b"application/json"),
-                        (b"content-length", str(len(body)).encode()),
-                    ],
-                }
-            )
-            await send({"type": "http.response.body", "body": body})
-        # Answer the client before waiting on cleanup. The driver may still
-        # drain the query while the session closes.
-        asyncio.create_task(_retire(task))
+        try:
+            if started:
+                # Headers are already out. Uvicorn closes the connection here.
+                logger.warning(
+                    "Request exceeded timeout after the response had started",
+                    method=scope.get("method"),
+                    path=scope.get("path"),
+                    timeout_seconds=self.timeout_seconds,
+                )
+            else:
+                logger.warning(
+                    "Request exceeded timeout; returning timeout error",
+                    method=scope.get("method"),
+                    path=scope.get("path"),
+                    timeout_seconds=self.timeout_seconds,
+                )
+                body = timeout_error_body(scope.get("method") or "GET")
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 404,
+                        "headers": [
+                            (b"content-type", b"application/json"),
+                            (b"content-length", str(len(body)).encode()),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": body})
+        finally:
+            # Answer the client before waiting on cleanup. The driver may still
+            # drain the query while the session closes. In finally so the inner
+            # request is cancelled even if sending the timeout response fails
+            # (e.g. the client already disconnected).
+            retire_task = asyncio.create_task(_retire(task))
+            _retiring.add(retire_task)
+            retire_task.add_done_callback(_retiring.discard)

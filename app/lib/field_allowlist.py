@@ -209,8 +209,9 @@ class FieldAllowlist:
         Load allowed unharmonized fields from the metadata field config.
 
         Source of truth for subject and sample: app/config_data/metadata_fields.json.
-        A field is an allowed unharmonized filter iff it appears there with a
-        path of the form "unharmonized.<name>". File filters are the constant
+        A field is an allowed unharmonized filter iff it appears there with
+        ``harmonized: false`` (path is bare ``dcc_*`` / ``dcc_*_<n>``, or the
+        legacy ``unharmonized.<name>`` form). File filters are the constant
         FILE_UNHARMONIZED_FILTER_FIELDS, not the metadata listing.
         """
         import json
@@ -229,11 +230,15 @@ class FieldAllowlist:
                 data = json.load(f)
             for endpoint_key, entity_type in key_to_entity.items():
                 for field in data.get(endpoint_key, {}).get("fields", []):
+                    if field.get("harmonized") is not False:
+                        continue
                     path = field.get("path", "")
                     if path.startswith("unharmonized."):
                         name = path.split("unharmonized.", 1)[1]
-                        if name:
-                            self.add_unharmonized_field(entity_type, name)
+                    else:
+                        name = path
+                    if name:
+                        self.add_unharmonized_field(entity_type, name)
         except Exception as exc:
             # Fail closed: any load/parse/structure error -> no unharmonized fields
             # allowed anywhere (default-deny), rather than falling back to the

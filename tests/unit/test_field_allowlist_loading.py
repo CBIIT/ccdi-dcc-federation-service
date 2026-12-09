@@ -55,15 +55,16 @@ def test_file_metadata_lists_dcc_paths_not_file_name():
     fields = json.loads(path.read_text())["file"]["fields"]
     paths = [field["path"] for field in fields]
     expected = [
-        "unharmonized.dcc_file_name",
-        "unharmonized.dcc_file_access",
-        "unharmonized.dcc_file_type",
-        "unharmonized.dcc_data_category",
-        "unharmonized.dcc_dcf_indexd_guid",
-        "unharmonized.dcc_authz",
-        "unharmonized.dcc_acl",
-        "unharmonized.dcc_file_mapping_level",
+        "dcc_file_name",
+        "dcc_file_access",
+        "dcc_file_type",
+        "dcc_data_category",
+        "dcc_dcf_indexd_guid",
+        "dcc_authz",
+        "dcc_acl",
+        "dcc_file_mapping_level",
     ]
     for item in expected:
         assert item in paths
-    assert "unharmonized.file_name" not in paths
+    assert "file_name" not in paths
+    assert all(not p.startswith("unharmonized.") for p in paths if p.startswith("dcc_"))

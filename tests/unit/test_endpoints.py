@@ -514,26 +514,25 @@ class TestOrganizationsEndpoints:
 
 
 def test_sample_metadata_fields_list_dcc_entries():
-    """The five sample dcc_ fields are listed right after diagnosis category."""
+    """Sample unharmonized dcc_ fields use bare paths (no unharmonized. prefix)."""
     config = (
         Path(__file__).resolve().parents[2] / "app" / "config_data" / "metadata_fields.json"
     )
     fields = json.load(config.open(encoding="utf-8"))["samples"]["fields"]
-    paths = [field["path"] for field in fields]
-    new = [
-        ("unharmonized.dcc_library_selection", "6347743", "v2.0"),
-        ("unharmonized.dcc_library_strategy", "6273393", "v2.0"),
-        ("unharmonized.dcc_fixation_embedding_method", "8028962", "v3.0"),
-        ("unharmonized.dcc_library_source_molecule", "15063661", "v1.0"),
-        ("unharmonized.dcc_disease_phase", "12217251", "v2.0"),
+    expected = [
+        ("dcc_library_selection", "6347743", "v2.0"),
+        ("dcc_library_strategy", "6273393", "v2.0"),
+        ("dcc_fixation_embedding_method", "8028962", "v3.0"),
+        ("dcc_library_source_molecule", "15063661", "v1.0"),
+        ("dcc_disease_phase", "12217251", "v1.0"),
+        ("dcc_diagnosis_category_<n>", "6161017", "v1.0"),
     ]
-    index = paths.index("unharmonized.dcc_diagnosis_category_<n>")
-    listed = fields[index + 1 : index + 6]
-    assert [field["path"] for field in listed] == [path for path, _cde, _ver in new]
-    for field, (path, cde, version) in zip(listed, new):
+    by_path = {field["path"]: field for field in fields}
+    for path, cde, version in expected:
+        field = by_path[path]
         assert field["harmonized"] is False
         assert field["wiki_url"] is None
-        assert field["path"] == path
+        assert not path.startswith("unharmonized.")
         assert cde in field["standard"]["name"]
         assert version in field["standard"]["name"]
         assert cde in field["standard"]["url"]

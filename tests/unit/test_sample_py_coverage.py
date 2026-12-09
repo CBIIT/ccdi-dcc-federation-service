@@ -1991,7 +1991,7 @@ class TestSampleReverseQueryCoverage:
         query = session.run.call_args.args[0]
         params = session.run.call_args.args[1]
         assert "sf.library_source_material IN $" in query
-        assert ["Other", "Not Reported"] in params.values()
+        assert ["Other", "Not Reported", "Not Applicable"] in params.values()
 
     async def test_pathology_reverse_query_skips_a_record_that_cannot_convert(self, repository):
         repo, session = repository

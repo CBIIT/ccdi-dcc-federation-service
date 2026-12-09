@@ -16,6 +16,7 @@ from app.core.sample_unharmonized import (
     SAMPLE_UNHARMONIZED_FIELDS,
     SAMPLE_UNHARMONIZED_KEYS,
     build_sample_unharmonized_entry,
+    is_sample_attrs_passthrough,
 )
 from app.core.unharmonized_details import (
     attach_unharmonized_details,
@@ -275,13 +276,6 @@ class SampleConverters:
             from app.models.dto import ValueField
             return ValueField(value=str_value, ancestors=ancestors)
 
-        def _wrap_harmonized(value, ancestors: Optional[List[str]]):
-            """Like _wrap_value, but keep {value: null, ancestors} when the file maps to null."""
-            if value is None and ancestors:
-                from app.models.dto import ValueField
-                return ValueField(value=None, ancestors=ancestors)
-            return _wrap_value(value, ancestors)
-
         def _wrap_list_value(value_list):
             """Wrap list of values in list of ValueField objects if not None and not empty, otherwise return None."""
             if value_list is None or not isinstance(value_list, list) or len(value_list) == 0:
@@ -428,10 +422,13 @@ class SampleConverters:
         for field in SAMPLE_UNHARMONIZED_FIELDS:
             raw = raw_for_unharmonized[field]
             harmonized = map_field_value(field, raw)
-            harmonized_for[field] = harmonized
             entry = build_sample_unharmonized_entry(field, raw, harmonized)
             if entry is not None:
                 new_unharmonized[SAMPLE_UNHARMONIZED_KEYS[field]] = entry
+            # Attrs passthrough: raw lives only under dcc_*; harmonized field is null.
+            if is_sample_attrs_passthrough(field, raw):
+                harmonized = None
+            harmonized_for[field] = harmonized
 
         merged_unharmonized = dict(unharmonized_field or {})
         merged_unharmonized.update(new_unharmonized)
@@ -449,26 +446,27 @@ class SampleConverters:
 
         # Build metadata with field mappings applied
         metadata = SampleMetadata(
-            disease_phase=_wrap_harmonized(
+            # Null mapped / attrs-passthrough → None (raw only under unharmonized.dcc_*).
+            disease_phase=_wrap_value(
                 harmonized_for["disease_phase"],
                 ["unharmonized.dcc_disease_phase"] if "dcc_disease_phase" in new_unharmonized else None,
             ),
             anatomical_sites=_wrap_list_value(_process_anatomical_sites(anatomical_sites_value)),
-            library_selection_method=_wrap_harmonized(
+            library_selection_method=_wrap_value(
                 harmonized_for["library_selection_method"],
                 ["unharmonized.dcc_library_selection"] if "dcc_library_selection" in new_unharmonized else None,
             ),
-            library_strategy=_wrap_harmonized(
+            library_strategy=_wrap_value(
                 harmonized_for["library_strategy"],
                 ["unharmonized.dcc_library_strategy"] if "dcc_library_strategy" in new_unharmonized else None,
             ),
             library_source_material=_wrap_value(map_field_value("library_source_material", _null_if_invalid(library_source_material_value))),
-            preservation_method=_wrap_harmonized(
+            preservation_method=_wrap_value(
                 harmonized_for["preservation_method"],
                 ["unharmonized.dcc_fixation_embedding_method"] if "dcc_fixation_embedding_method" in new_unharmonized else None,
             ),
             tumor_grade=_wrap_value(_null_if_invalid(tumor_grade_value)),
-            specimen_molecular_analyte_type=_wrap_harmonized(
+            specimen_molecular_analyte_type=_wrap_value(
                 harmonized_for["specimen_molecular_analyte_type"],
                 ["unharmonized.dcc_library_source_molecule"] if "dcc_library_source_molecule" in new_unharmonized else None,
             ),

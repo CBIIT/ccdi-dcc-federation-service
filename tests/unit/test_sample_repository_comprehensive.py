@@ -110,6 +110,60 @@ class TestSampleRepositoryCountByField:
         assert len(result["values"]) == 2
         assert mock_session.run.call_count == 3
 
+    async def test_count_fallback_excludes_attrs_passthrough(self, repository, mock_session):
+        """Empty combined count falls back to a query that still drops passthrough raws."""
+        async def empty_gen():
+            if False:
+                yield None
+
+        async def fallback_gen():
+            yield {"total": 4, "missing": 4}
+
+        empty_result = AsyncMock()
+        empty_result.__aiter__ = Mock(return_value=empty_gen())
+        empty_result.consume = AsyncMock()
+        fallback_result = AsyncMock()
+        fallback_result.__aiter__ = Mock(return_value=fallback_gen())
+        fallback_result.consume = AsyncMock()
+        mock_session.run = AsyncMock(side_effect=[empty_result, fallback_result])
+
+        result = await repository.count_samples_by_field("library_selection_method")
+
+        assert result["total"] == 4
+        assert result["missing"] == 4
+        assert result["values"] == []
+        fallback_query, fallback_params = mock_session.run.call_args[0]
+        assert "NOT trim(toString(val)) IN $unharmonized_passthrough" in fallback_query
+        assert "Restriction Digest" in fallback_params["unharmonized_passthrough"]
+
+    async def test_count_fallback_covers_each_combined_field(self, repository, mock_session):
+        """Empty combined results use the sequencing-file or pathology-file fallback."""
+        for field, snippet in (
+            ("preservation_method", "pathology_file"),
+            ("specimen_molecular_analyte_type", "sf.library_source_molecule"),
+            ("library_source_material", "sf.library_source_material"),
+            ("library_strategy", "sf.library_strategy"),
+        ):
+            async def empty_gen():
+                if False:
+                    yield None
+
+            async def fallback_gen():
+                yield {"total": 2, "missing": 2}
+
+            empty_result = AsyncMock()
+            empty_result.__aiter__ = Mock(return_value=empty_gen())
+            empty_result.consume = AsyncMock()
+            fallback_result = AsyncMock()
+            fallback_result.__aiter__ = Mock(return_value=fallback_gen())
+            fallback_result.consume = AsyncMock()
+            mock_session.run = AsyncMock(side_effect=[empty_result, fallback_result])
+
+            result = await repository.count_samples_by_field(field)
+            assert result["total"] == 2
+            assert result["missing"] == 2
+            assert snippet in mock_session.run.call_args[0][0]
+
     async def test_count_samples_by_field_age_at_collection_no_filters(self, repository, mock_session):
         """Test count_samples_by_field for age_at_collection (sample node field) with no filters."""
         async def async_gen():

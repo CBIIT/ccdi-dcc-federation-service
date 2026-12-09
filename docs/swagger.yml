@@ -3712,7 +3712,7 @@ components:
           - type: string
           - type: 'null'
           title: Value
-          description: Field value (null when the file maps the raw value to null)
+          description: Harmonized field value
         ancestors:
           anyOf:
           - items:
@@ -3720,8 +3720,8 @@ components:
             type: array
           - type: 'null'
           title: Ancestors
-          description: Present when this value was transformed from an unharmonized
-            field
+          description: Present when this non-null value was transformed from an
+            unharmonized field
       type: object
       required:
       - value
@@ -3729,9 +3729,11 @@ components:
       description: 'Simple field with value attribute.
 
 
-        value is null only when the field carries ancestors and the unharmonized
+        A harmonized field that maps to null (null-mapping or attrs passthrough)
 
-        file maps the raw value to null (e.g. library_selection_method cDNA).'
+        is omitted as a plain null. ancestors is set only when value is a
+
+        non-null harmonized value transformed from an unharmonized raw spelling.'
 tags:
 - name: Subject
   description: Subjects within the CCDI-DCC ecosystem.

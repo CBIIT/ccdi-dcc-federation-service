@@ -6,6 +6,7 @@ details block. A missing or malformed file yields no entries and one warning.
 
 import json
 import logging
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -74,6 +75,21 @@ def is_sample_attrs_passthrough(field: str, raw_value: Any) -> bool:
     if not isinstance(raw_value, str):
         return False
     return raw_value.strip() in sample_attrs_passthrough_keys(field)
+
+
+def is_rejected_harmonized_filter_value(
+    field: str,
+    value: Any,
+    database_only: Callable[[str, Any], bool],
+) -> bool:
+    """True when ``value`` must not be used as a harmonized API filter for ``field``.
+
+    Rejects database-only spellings and attrs-listed passthrough values.
+    Callers pass their module-level ``is_database_only_value`` so a test patch
+    of that name still applies. Passthrough raws appear only under
+    ``metadata.unharmonized.dcc_*``; clients filter them via those keys.
+    """
+    return database_only(field, value) or is_sample_attrs_passthrough(field, value)
 
 
 @lru_cache(maxsize=1)

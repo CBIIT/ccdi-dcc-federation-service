@@ -93,6 +93,32 @@ async def test_preservation_count_maps_and_dedups_by_api_value(repository, mock_
     assert "toString(val) as value" not in cypher
 
 
+async def test_strategy_and_selection_counts_map_before_dedup(repository, mock_session):
+    """library_strategy and library_selection_method map DB→API before dedup.
+
+    A (sample, study) with both Archer Fusion and Other must count once as Other.
+    Deduping on the raw spelling counted that pair twice.
+    """
+    for field, mapped_when in (
+        ("library_strategy", "WHEN toString(val) = 'Archer Fusion' THEN 'Other'"),
+        ("library_selection_method", "WHEN toString(val) = 'PolyA' THEN 'Poly-A Enriched Genomic Library'"),
+    ):
+        mock_session.run.reset_mock()
+        mock_session.run.return_value = make_async_result(
+            [
+                {"value": "Other", "count": 3, "total": 10, "missing": 1},
+                {"value": "", "count": 4, "total": 10, "missing": 1},
+                {"value": "WGS", "count": 0, "total": 10, "missing": 1},
+            ]
+        )
+        result = await repository.count_samples_by_field(field)
+        cypher = mock_session.run.call_args[0][0]
+        assert mapped_when in cypher
+        assert cypher.index(mapped_when) < cypher.index("WITH DISTINCT sample_id, study_id, value")
+        assert "toString(val) as value" not in cypher
+        assert result["values"] == [{"value": "Other", "count": 3}]
+
+
 async def test_preservation_count_keeps_unknown_bucket(repository, mock_session):
     """preservation's API bucket 'Unknown' (from Cytospin Slide/Other) must survive even
     though 'Unknown' is also in null_mappings. Since the value is already mapped +

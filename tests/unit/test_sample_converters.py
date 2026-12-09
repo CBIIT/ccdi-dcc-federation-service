@@ -471,13 +471,10 @@ class TestSampleUnharmonizedFields:
             "disease_phase=Prior%20Primary"
         )
 
-    def test_null_mapped_value_gets_null_value_with_ancestors(self, converter):
-        # cDNA is in the file and maps to null: value is null, ancestors points at the entry.
+    def test_null_mapped_value_omits_harmonized_field(self, converter):
+        # cDNA maps to null: omit harmonized field entirely; raw only under dcc_*.
         md = self.dump(converter, sf={"library_selection": "cDNA"})
-        assert md["library_selection_method"] == {
-            "value": None,
-            "ancestors": ["unharmonized.dcc_library_selection"],
-        }
+        assert md["library_selection_method"] is None
         assert md["unharmonized"]["dcc_library_selection"] == {
             "value": "cDNA",
             "details": {
@@ -487,34 +484,31 @@ class TestSampleUnharmonizedFields:
         }
 
     def test_not_reported_analyte_gets_unharmonized_entry(self, converter):
-        # Not Reported is null-mapped + in attrs → harmonized null, raw in unharmonized.
+        # Not Reported is null-mapped + in attrs → omit harmonized field; raw in unharmonized.
         md = self.dump(converter, sf={"library_source_molecule": "Not Reported"})
-        assert md["specimen_molecular_analyte_type"] == {
-            "value": None,
-            "ancestors": ["unharmonized.dcc_library_source_molecule"],
-        }
+        assert md["specimen_molecular_analyte_type"] is None
         assert md["unharmonized"]["dcc_library_source_molecule"]["value"] == "Not Reported"
         # attrs method is null; details may still carry harmonizer/url from the file.
         details = md["unharmonized"]["dcc_library_source_molecule"]["details"]
         assert "harmonizer" in details
 
     def test_attrs_passthrough_gets_unharmonized_entry(self, converter):
+        # Passthrough attrs values live only under dcc_*; omit the harmonized field.
         md = self.dump(
             converter,
-            sf={"library_selection": "Restriction Digest"},
+            sf={
+                "library_selection": "Restriction Digest",
+                "library_strategy": "scRNA-Seq",
+            },
             pf={"fixation_embedding_method": "Fixation"},
         )
-        assert md["library_selection_method"] == {
-            "value": "Restriction Digest",
-            "ancestors": ["unharmonized.dcc_library_selection"],
-        }
-        assert md["preservation_method"] == {
-            "value": "Fixation",
-            "ancestors": ["unharmonized.dcc_fixation_embedding_method"],
-        }
+        assert md["library_selection_method"] is None
+        assert md["library_strategy"] is None
+        assert md["preservation_method"] is None
         assert md["unharmonized"]["dcc_library_selection"]["value"] == (
             "Restriction Digest"
         )
+        assert md["unharmonized"]["dcc_library_strategy"]["value"] == "scRNA-Seq"
         assert md["unharmonized"]["dcc_fixation_embedding_method"]["value"] == "Fixation"
 
     def test_untransformed_fields_have_no_ancestors_key(self, converter):

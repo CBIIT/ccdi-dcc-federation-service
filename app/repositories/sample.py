@@ -29,6 +29,7 @@ from app.core.field_mappings import (
     load_sample_enum,
     get_null_mappings,
 )
+from app.core.sample_unharmonized import is_rejected_harmonized_filter_value
 from app.repositories.sample_converters import SampleConverters
 from app.repositories.sample_diagnosis_search import SampleDiagnosisSearch
 from app.repositories.sample_query_cases import SampleQueryCases
@@ -477,7 +478,7 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
 
             elif field == "library_strategy":
                 # Check if invalid value
-                if is_database_only_value("library_strategy", value):
+                if is_rejected_harmonized_filter_value("library_strategy", value, is_database_only_value):
                     logger.info("Invalid library_strategy value - returning empty results", value=value)
                     return [] if not return_total else ([], 0)
                 # Handle reverse mapping
@@ -495,7 +496,9 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
 
             elif field == "library_selection_method":
                 # Check if invalid value
-                if is_database_only_value("library_selection_method", value):
+                if is_rejected_harmonized_filter_value(
+                    "library_selection_method", value, is_database_only_value
+                ) or is_null_mapped_value("library_selection_method", value):
                     logger.info("Invalid library_selection_method value - returning empty results", value=value)
                     return [] if not return_total else ([], 0)
                 db_value = SampleRepository._reverse_map_library_selection_method_static(value)
@@ -504,7 +507,9 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
 
             elif field == "specimen_molecular_analyte_type":
                 # Check if invalid value
-                if is_database_only_value("specimen_molecular_analyte_type", value) or is_null_mapped_value("specimen_molecular_analyte_type", value):
+                if is_rejected_harmonized_filter_value(
+                    "specimen_molecular_analyte_type", value, is_database_only_value
+                ) or is_null_mapped_value("specimen_molecular_analyte_type", value):
                     logger.info("Invalid specimen_molecular_analyte_type value - returning empty results", value=value)
                     return [] if not return_total else ([], 0)
                 reverse_mapped = reverse_map_field_value("specimen_molecular_analyte_type", value)
@@ -681,11 +686,10 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
                 continue
 
             if field == "preservation_method":
-                # Reject DB-only spellings (e.g. Cytospin Slide, Other); "Unknown" is
-                # null-mapped for responses but is a valid API filter, so only
-                # is_database_only_value gates this -- not is_null_mapped_value.
-                if is_database_only_value("preservation_method", value):
-                    logger.info("Invalid preservation_method value (database-only), returning empty results", value=value)
+                # Reject DB-only spellings and attrs passthrough (e.g. Fixation);
+                # "Unknown" remains a valid API filter (not null-mapped).
+                if is_rejected_harmonized_filter_value("preservation_method", value, is_database_only_value):
+                    logger.info("Invalid preservation_method value, returning empty results", value=value)
                     return ([], 0) if return_total else []
                 reverse_mapped = reverse_map_field_value("preservation_method", value)
                 params[param_name] = reverse_mapped if reverse_mapped else value

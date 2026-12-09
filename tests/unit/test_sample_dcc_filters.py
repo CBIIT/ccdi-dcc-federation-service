@@ -346,8 +346,8 @@ async def test_summary_dcc_sf_filter_is_anded_with_one_harmonized_sf_filter():
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_summary_dcc_sf_filter_is_anded_with_ored_harmonized_sf_filters():
-    """Harmonized sf filters stay OR'd together; the dcc filter ANDs with that group."""
+async def test_summary_dcc_sf_filter_is_anded_with_harmonized_sf_filters():
+    """One sequencing file must match every harmonized filter; the dcc filter ANDs with that."""
     repository, session = _repository()
     await repository.get_samples_summary(
         {
@@ -360,6 +360,45 @@ async def test_summary_dcc_sf_filter_is_anded_with_ored_harmonized_sf_filters():
     dcc_param = _param_holding(_params(session), "Archer Fusion")
     checks = _lines_with(query, "AS has_matching_sf")
     assert len(checks) == 1, query
-    assert " OR " in checks[0]
-    assert f"${dcc_param}" in checks[0]
-    assert ") AND (" in checks[0]
+    match_expr = checks[0].split(" AS has_matching_sf")[0]
+    # One file must satisfy both harmonized predicates. The OR inside
+    # library_strategy is that field's reverse-map pair, not a join of filters.
+    assert ")) AND (sf.library_source_material" in match_expr
+    assert " OR (sf." not in match_expr
+    assert f"${dcc_param}" in match_expr
+    assert ") AND (" in match_expr
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_summary_fallback_single_harmonized_sf_filter():
+    """One harmonized sequencing-file filter is applied on its own in the fallback."""
+    repository, session = _repository()
+    await repository.get_samples_summary(
+        {"preservation_method": "FFPE", "library_strategy": "WGS"}
+    )
+    checks = _lines_with(_query(session), "AS has_matching_sf")
+    assert len(checks) == 1
+    match_expr = checks[0].split(" AS has_matching_sf")[0]
+    assert "sf.library_strategy = $" in match_expr
+    assert "library_source_material" not in match_expr
+    assert "library_selection" not in match_expr
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_summary_fallback_ands_harmonized_sf_filters():
+    """With a non-sequencing filter, harmonized sequencing-file filters still AND."""
+    repository, session = _repository()
+    await repository.get_samples_summary(
+        {
+            "preservation_method": "FFPE",
+            "library_strategy": "WGS",
+            "library_source_material": "Bulk Cells",
+        }
+    )
+    checks = _lines_with(_query(session), "AS has_matching_sf")
+    assert len(checks) == 1
+    match_expr = checks[0].split(" AS has_matching_sf")[0]
+    assert ")) AND (sf.library_source_material" in match_expr
+    assert " OR (sf." not in match_expr

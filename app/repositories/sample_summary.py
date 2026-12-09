@@ -13,6 +13,7 @@ from app.core.field_mappings import (
     is_database_only_value,
     map_field_value
 )
+from app.core.sample_unharmonized import is_rejected_harmonized_filter_value
 from app.repositories.sample_helpers import (
     DIAGNOSIS_SEARCH_COMPATIBLE_FILTERS,
     SD_CAT_MARKER,
@@ -250,9 +251,11 @@ class SampleSummary:
                 with_conditions.append(("anatomical_sites_list", param_name))
                 with_conditions.append(("anatomical_sites_string", param_name))
             elif field == "library_selection_method":
-                # Check if value is a database-only value (e.g., "PolyA", "Not Applicable")
-                if is_database_only_value("library_selection_method", value):
-                    # This value is a database-only value and is not valid for filtering
+                # Reject database-only spellings, attrs passthrough, and null-mapped
+                # values (e.g. Restriction Digest, cDNA).
+                if is_rejected_harmonized_filter_value(
+                    "library_selection_method", value, is_database_only_value
+                ) or is_null_mapped_value("library_selection_method", value):
                     with_conditions.append(("library_selection_method_invalid", "invalid"))
                 else:
                     # Apply reverse mapping for filtering (API value -> DB value)
@@ -261,9 +264,10 @@ class SampleSummary:
                     params[param_name] = db_value
                     with_conditions.append(("library_selection_method", param_name))
             elif field == "library_strategy":
-                # Check if value is a database-only value (e.g., "Archer Fusion")
-                if is_database_only_value("library_strategy", value):
-                    # This value is a database-only value and is not valid for filtering
+                # Reject database-only spellings and attrs passthrough (e.g. scRNA-Seq).
+                if is_rejected_harmonized_filter_value(
+                    "library_strategy", value, is_database_only_value
+                ):
                     with_conditions.append(("library_strategy_invalid", "invalid"))
                 else:
                     # Apply reverse mapping for filtering (API value -> DB value)
@@ -284,9 +288,11 @@ class SampleSummary:
                         params[param_name_original] = value
                         with_conditions.append(("library_strategy", param_name, param_name_original))
             elif field == "specimen_molecular_analyte_type":
-                # Check if value is a database-only value (e.g., "Transcriptomic", "Genomic", "Viral RNA")
-                # or in null_mappings (e.g., "Not Reported")
-                if is_database_only_value("specimen_molecular_analyte_type", value) or is_null_mapped_value("specimen_molecular_analyte_type", value):
+                # Reject database-only spellings, attrs passthrough, and null-mapped
+                # values (e.g. "Not Reported").
+                if is_rejected_harmonized_filter_value(
+                    "specimen_molecular_analyte_type", value, is_database_only_value
+                ) or is_null_mapped_value("specimen_molecular_analyte_type", value):
                     # This value is not valid for filtering
                     with_conditions.append(("specimen_molecular_analyte_type_invalid", "invalid"))
                 else:
@@ -304,8 +310,10 @@ class SampleSummary:
                         # Store as special condition - will be handled after collecting all sequencing_files
                         with_conditions.append(("specimen_molecular_analyte_type_single", param_name))
             elif field == "disease_phase":
-                # Check if value is a database-only value (e.g., "Recurrent Disease")
-                if is_database_only_value("disease_phase", value):
+                # Reject database-only spellings and attrs passthrough (e.g. Recurrent Disease).
+                if is_rejected_harmonized_filter_value(
+                    "disease_phase", value, is_database_only_value
+                ):
                     # This value is not valid for filtering
                     # Add an impossible condition to return empty results
                     with_conditions.append("false")
@@ -335,10 +343,12 @@ class SampleSummary:
                 # which is processed later in the query building logic
                 self._validate_library_source_material_filter(value, param_name, params, with_conditions)
             elif field == "preservation_method":
-                # Reject DB-only spellings (e.g. Cytospin Slide, Other); "Unknown" is
-                # null-mapped for responses but is a valid API filter, so only
-                # is_database_only_value gates this -- not is_null_mapped_value.
-                if is_database_only_value("preservation_method", value):
+                # Reject DB-only spellings (e.g. Cytospin Slide, Other) and attrs
+                # passthrough (e.g. Fixation). "Unknown" is null-mapped for responses
+                # but is a valid API filter, so is_null_mapped_value does not gate this.
+                if is_rejected_harmonized_filter_value(
+                    "preservation_method", value, is_database_only_value
+                ):
                     with_conditions.append(("preservation_method_invalid", "invalid"))
                 else:
                     reverse_mapped = reverse_map_field_value("preservation_method", value)
@@ -1033,18 +1043,19 @@ RETURN count(*) AS total_count
                         # Use = for single value
                         sf_match_conditions.append(f"sf.library_source_material = ${library_source_material_param}")
 
-            # Harmonized sequencing-file filters stay OR'd together. A dcc filter ANDs with that.
+            # One sequencing file must match every harmonized filter, same as /sample.
+            # A dcc filter ANDs with that group.
             if not dcc_sf_conditions:
                 if len(sf_match_conditions) == 1:
                     has_matching_sf_expr = f"size([sf IN all_sfs WHERE sf IS NOT NULL AND {sf_match_conditions[0]}]) > 0"
                 else:
-                    combined_condition = " OR ".join([f"({cond})" for cond in sf_match_conditions])
+                    combined_condition = " AND ".join([f"({cond})" for cond in sf_match_conditions])
                     has_matching_sf_expr = f"size([sf IN all_sfs WHERE sf IS NOT NULL AND ({combined_condition})]) > 0"
             else:
                 if len(sf_match_conditions) == 1:
                     harmonized_sf = sf_match_conditions[0]
                 elif sf_match_conditions:
-                    harmonized_sf = "(" + " OR ".join([f"({cond})" for cond in sf_match_conditions]) + ")"
+                    harmonized_sf = "(" + " AND ".join([f"({cond})" for cond in sf_match_conditions]) + ")"
                 else:
                     harmonized_sf = None
                 sf_clauses = ([harmonized_sf] if harmonized_sf else []) + dcc_sf_conditions
@@ -1506,7 +1517,9 @@ RETURN count(*) AS total_count
 
         if "disease_phase" in filters:
             v = filters["disease_phase"]
-            if is_database_only_value("disease_phase", v) or is_null_mapped_value("disease_phase", v):
+            if is_rejected_harmonized_filter_value(
+                "disease_phase", v, is_database_only_value
+            ) or is_null_mapped_value("disease_phase", v):
                 return {"counts": {"total": 0}}
             reverse_mapped = reverse_map_field_value("disease_phase", v)
             param_counter += 1
@@ -1602,7 +1615,9 @@ RETURN count(*) AS total_count
                     where_conditions.append(f"sf.library_source_material = ${param_name}")
 
             elif field == "library_strategy":
-                if is_database_only_value("library_strategy", value):
+                if is_rejected_harmonized_filter_value(
+                    "library_strategy", value, is_database_only_value
+                ):
                     return {"counts": {"total": 0}}
                 reverse_mapped = reverse_map_field_value("library_strategy", value)
                 if reverse_mapped and reverse_mapped != value:
@@ -1616,14 +1631,18 @@ RETURN count(*) AS total_count
                     where_conditions.append(f"sf.library_strategy = ${param_name}")
 
             elif field == "library_selection_method":
-                if is_database_only_value("library_selection_method", value):
+                if is_rejected_harmonized_filter_value(
+                    "library_selection_method", value, is_database_only_value
+                ) or is_null_mapped_value("library_selection_method", value):
                     return {"counts": {"total": 0}}
                 db_value = self._reverse_map_library_selection_method_static(value)
                 params[param_name] = db_value
                 where_conditions.append(f"sf.library_selection = ${param_name}")
 
             elif field == "specimen_molecular_analyte_type":
-                if is_database_only_value("specimen_molecular_analyte_type", value) or is_null_mapped_value("specimen_molecular_analyte_type", value):
+                if is_rejected_harmonized_filter_value(
+                    "specimen_molecular_analyte_type", value, is_database_only_value
+                ) or is_null_mapped_value("specimen_molecular_analyte_type", value):
                     return {"counts": {"total": 0}}
                 reverse_mapped = reverse_map_field_value("specimen_molecular_analyte_type", value)
                 if isinstance(reverse_mapped, list):

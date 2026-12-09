@@ -412,8 +412,48 @@ class TestCase3FilterBranches:
         repository.session.run.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_library_selection_passthrough_filter_returns_empty(self, repository):
+        """Attrs passthrough is not a valid harmonized filter (use dcc_* instead)."""
+        cat = _categorized(
+            sequencing_file={"library_selection_method": "Restriction Digest"}
+        )
+        result = await repository._get_samples_case3_with_node_filters(
+            {}, cat, offset=0, limit=20, base_url=None, return_total=False
+        )
+        assert result == []
+        repository.session.run.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_library_selection_null_mapped_cdna_returns_empty(self, repository):
+        """cDNA is null-mapped, so it is not a harmonized library_selection_method filter."""
+        cat = _categorized(sequencing_file={"library_selection_method": "cDNA"})
+        result = await repository._get_samples_case3_with_node_filters(
+            {}, cat, offset=0, limit=20, base_url=None, return_total=False
+        )
+        assert result == []
+        repository.session.run.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_library_strategy_passthrough_filter_returns_empty(self, repository):
+        cat = _categorized(sequencing_file={"library_strategy": "scRNA-Seq"})
+        result = await repository._get_samples_case3_with_node_filters(
+            {}, cat, offset=0, limit=20, base_url=None, return_total=False
+        )
+        assert result == []
+        repository.session.run.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_preservation_passthrough_filter_returns_empty(self, repository):
+        cat = _categorized(pathology_file={"preservation_method": "Fixation"})
+        result = await repository._get_samples_case3_with_node_filters(
+            {}, cat, offset=0, limit=20, base_url=None, return_total=False
+        )
+        assert result == []
+        repository.session.run.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_preservation_method_unknown_is_valid_filter(self, repository):
-        """'Unknown' is null-mapped for responses but must still be accepted as a filter."""
+        """'Unknown' is a valid API PV; reverse-map includes mapped + literal DB Unknown."""
         repository.session.run = AsyncMock(return_value=_empty_result())
         cat = _categorized(pathology_file={"preservation_method": "Unknown"})
         await repository._get_samples_case3_with_node_filters(
@@ -422,7 +462,7 @@ class TestCase3FilterBranches:
         query = repository.session.run.call_args[0][0]
         params = repository.session.run.call_args[0][1]
         assert "pf.fixation_embedding_method IN" in query
-        assert ["Cytospin Slide", "Other"] in params.values()
+        assert ["Cytospin Slide", "Other", "Unknown"] in params.values()
 
     @pytest.mark.asyncio
     async def test_specimen_molecular_analyte_type_db_only_early_exit(self, repository):
@@ -457,19 +497,6 @@ class TestCase3FilterBranches:
         )
         assert result == []
         repository.session.run.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_preservation_method_unknown_is_valid_filter(self, repository):
-        """'Unknown' is null-mapped for responses but must still be accepted as a filter."""
-        repository.session.run = AsyncMock(return_value=_empty_result())
-        cat = _categorized(pathology_file={"preservation_method": "Unknown"})
-        await repository._get_samples_case3_with_node_filters(
-            {}, cat, offset=0, limit=20, base_url=None, return_total=False
-        )
-        query = repository.session.run.call_args[0][0]
-        params = repository.session.run.call_args[0][1]
-        assert "pf.fixation_embedding_method IN" in query
-        assert ["Cytospin Slide", "Other"] in params.values()
 
     @pytest.mark.asyncio
     async def test_pathology_only_enrichment_without_node_filters(self, repository):

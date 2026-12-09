@@ -97,6 +97,33 @@ def test_sample_attrs_passthrough_keys_exclude_mapped_attrs():
     assert sample_attrs_passthrough_keys("library_source_material") == ()
 
 
+def test_is_rejected_harmonized_filter_value():
+    from app.core.field_mappings import is_database_only_value
+    from app.core.sample_unharmonized import is_rejected_harmonized_filter_value
+
+    assert is_rejected_harmonized_filter_value(
+        "library_selection_method", "Restriction Digest", is_database_only_value
+    )
+    assert is_rejected_harmonized_filter_value(
+        "library_strategy", "scRNA-Seq", is_database_only_value
+    )
+    assert is_rejected_harmonized_filter_value(
+        "preservation_method", "Fixation", is_database_only_value
+    )
+    assert is_rejected_harmonized_filter_value(
+        "preservation_method", "Cytospin Slide", is_database_only_value
+    )
+    assert not is_rejected_harmonized_filter_value(
+        "library_selection_method", "Hybrid Selection", is_database_only_value
+    )
+    assert not is_rejected_harmonized_filter_value(
+        "preservation_method", "Unknown", is_database_only_value
+    )
+    assert is_rejected_harmonized_filter_value(
+        "disease_phase", "anything", lambda _field, _value: True
+    )
+
+
 def test_is_sample_attrs_passthrough():
     assert is_sample_attrs_passthrough(
         "library_selection_method", "Restriction Digest"

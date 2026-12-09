@@ -5220,7 +5220,7 @@
               }
             ],
             "title": "Value",
-            "description": "Field value (null when the file maps the raw value to null)"
+            "description": "Harmonized field value"
           },
           "ancestors": {
             "anyOf": [
@@ -5235,7 +5235,7 @@
               }
             ],
             "title": "Ancestors",
-            "description": "Present when this value was transformed from an unharmonized field"
+            "description": "Present when this non-null value was transformed from an unharmonized field"
           }
         },
         "type": "object",
@@ -5243,7 +5243,7 @@
           "value"
         ],
         "title": "ValueField",
-        "description": "Simple field with value attribute.\n\nvalue is null only when the field carries ancestors and the unharmonized\nfile maps the raw value to null (e.g. library_selection_method cDNA)."
+        "description": "Simple field with value attribute.\n\nA harmonized field that maps to null (null-mapping or attrs passthrough) is omitted as a plain null. ancestors is set only when value is a non-null harmonized value transformed from an unharmonized raw spelling."
       }
     }
   },

@@ -140,7 +140,6 @@ This document summarizes the comprehensive test coverage added for the newly spl
 ### Methods Tested
 
 **sample_diagnosis_search.py:**
-- `_get_samples_by_diagnosis_search` - ✅ Fully covered
 - `_get_samples_summary_diagnosis_search` - ✅ Fully covered
 
 **sample_specialized_queries.py:**

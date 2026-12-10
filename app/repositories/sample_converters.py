@@ -11,7 +11,7 @@ from app.core.diagnosis_category import (
     build_sample_diagnosis_category_fields,
     iter_diagnosis_category_raw_tokens,
 )
-from app.core.field_mappings import map_field_value, reverse_map_field_value
+from app.core.field_mappings import map_field_value
 from app.core.sample_unharmonized import (
     SAMPLE_UNHARMONIZED_FIELDS,
     SAMPLE_UNHARMONIZED_KEYS,
@@ -68,6 +68,33 @@ def node_to_dict(node):
             return {}
 
 
+def _diagnosis_order_key(diagnosis: Dict[str, Any]) -> Tuple[bool, str]:
+    """Order by guid; nodes without a guid go last (stable among themselves)."""
+    guid = diagnosis.get("guid")
+    return (guid is None, str(guid) if guid is not None else "")
+
+
+def diagnosis_dicts_from_record(
+    value: Any, matched_count: Optional[int] = None
+) -> Optional[List[Dict[str, Any]]]:
+    """Convert a record's ``diagnoses`` value (list of nodes/maps, one node, or None) to dicts.
+
+    collect() order is not guaranteed, and the first dict supplies the single-value
+    fields and the harmonized diagnosis_category, so the dicts are ordered by guid.
+    ``matched_count``: the first N entries matched a diagnosis filter; each group is
+    ordered on its own and the matching group stays first.
+    Null and empty entries are dropped; returns None when nothing is left.
+    """
+    if value is None:
+        return None
+    items = value if isinstance(value, list) else [value]
+    pairs = [(index, node_to_dict(item)) for index, item in enumerate(items) if item is not None]
+    split = matched_count if isinstance(matched_count, int) and matched_count > 0 else 0
+    matched = [d for index, d in pairs if d and index < split]
+    others = [d for index, d in pairs if d and index >= split]
+    dicts = sorted(matched, key=_diagnosis_order_key) + sorted(others, key=_diagnosis_order_key)
+    return dicts or None
+
 def _build_diagnosis_result(
     diagnoses: Any,
 ) -> Tuple[
@@ -83,19 +110,28 @@ def _build_diagnosis_result(
     head_d is the first valid diagnosis dict — scalar fields (disease_phase, tumor_grade,
     age_at_diagnosis, tumor_classification) are read from it by the caller.
 
-    Live query invariant: every Cypher path that feeds ``_record_to_sample`` currently
-    yields at most one diagnosis node (``head(collect(DISTINCT d))`` or an explicit
-    ``diagnoses[0]`` truncate). The multi-node flatten below is correct but dormant —
-    if a future query returns multiple diagnosis dicts, ``head_d`` and the tokens that
-    drive singular ``diagnosis_category`` can diverge (first node vs cross-node "first
-    native/alias"). Keep those paths aligned or revisit selection here.
+    Every Cypher path that feeds ``_record_to_sample`` passes ALL diagnosis nodes of
+    the sample, so list and single-sample responses agree. Three field groups:
+
+    - ``diagnosis`` (+ comment): one entry per node; entries with the same stripped
+      value and comment are shown once.
+    - ``diagnosis_category``: ONE harmonized value, picked from ``head_d``'s tokens
+      (native, then alias), falling back to the other nodes (on filtered paths also
+      non-matching ones) only when ``head_d`` has none. Every other token (all nodes,
+      deduplicated) goes to
+      ``dcc_diagnosis_category_*``.
+    - single-value fields (disease_phase, tumor_grade, age_at_diagnosis): read from
+      ``head_d``, the FIRST dict. ``diagnosis_dicts_from_record`` orders dicts by guid
+      (matching nodes first on diagnosis-filtered queries), so the choice is stable
+      and, when filtered, comes from a node that satisfied the filter.
     """
     if isinstance(diagnoses, dict):
         diagnoses = [diagnoses]
-    diagnoses_list: List[Dict[str, Any]] = diagnoses if diagnoses else []
+    diagnoses_list: List[Dict[str, Any]] = [d for d in (diagnoses or []) if isinstance(d, dict) and d]
     head_d: Optional[Dict[str, Any]] = diagnoses_list[0] if diagnoses_list else None
 
     diag_entries: List[DiagnosisField] = []
+    seen_entries: set[Tuple[str, Optional[str]]] = set()
     all_raw_cats: List[str] = []
 
     for d in diagnoses_list:
@@ -104,15 +140,25 @@ def _build_diagnosis_result(
         val = d.get("diagnosis")
         comment = d.get("diagnosis_comment")
         if val and str(val).strip():
-            diag_entries.append(DiagnosisField(
-                value=str(val).strip(),
-                comment=str(comment).strip() if comment and str(comment).strip() else None,
-            ))
+            entry_key = (
+                str(val).strip(),
+                str(comment).strip() if comment and str(comment).strip() else None,
+            )
+            if entry_key not in seen_entries:
+                seen_entries.add(entry_key)
+                diag_entries.append(DiagnosisField(value=entry_key[0], comment=entry_key[1]))
         raw_cat = d.get("diagnosis_category")
         if raw_cat is not None and str(raw_cat).strip():
             all_raw_cats.extend(iter_diagnosis_category_raw_tokens(raw_cat))
 
-    regular_dict, unharmonized = build_sample_diagnosis_category_fields(all_raw_cats)
+    # The harmonized category comes from head_d's tokens when it has one, so it belongs
+    # to the same node as the single-value fields (a matching node on filtered paths).
+    head_token_count = (
+        len(iter_diagnosis_category_raw_tokens(head_d.get("diagnosis_category"))) if head_d else 0
+    )
+    regular_dict, unharmonized = build_sample_diagnosis_category_fields(
+        all_raw_cats, primary_count=head_token_count
+    )
     diagnosis_category = (
         SampleDiagnosisCategoryField(**regular_dict) if regular_dict else None
     )
@@ -147,7 +193,8 @@ class SampleConverters:
             st: Study node dictionary
             sf: Sequencing file node dictionary
             pf: Pathology file node dictionary
-            diagnoses: List of diagnosis node dictionaries (all matched nodes, or None)
+            diagnoses: All diagnosis node dictionaries of the sample, ordered by guid (matching
+                nodes first on diagnosis-filtered paths), or None
 
         Returns:
             Sample object with proper structure
@@ -284,17 +331,6 @@ class SampleConverters:
             # Filter out empty strings and create ValueField for each valid value
             wrapped = [ValueField(value=str(v).strip()) for v in value_list if v is not None and str(v).strip()]
             return wrapped if wrapped else None
-
-        def _reverse_map_library_selection_method(api_value):
-            """Reverse map API value to database value for library_selection_method.
-
-            Used for filtering - maps API values back to DB values.
-            Uses centralized field mappings from config_data/field_mappings.json.
-            """
-            result = reverse_map_field_value("library_selection_method", api_value)
-            # reverse_map_field_value can return a list, but for library_selection_method it should be a string
-            return result if isinstance(result, str) else (result[0] if isinstance(result, list) and result else None)
-
 
         # Helper function to wrap integer value in IntegerValueField if not None
         def _wrap_integer_value(value):

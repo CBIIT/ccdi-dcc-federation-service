@@ -744,11 +744,11 @@ class TestSampleRepositoryInternal:
         assert result is None or isinstance(result, str)
 
     def test_reverse_map_library_selection_method_static_list(self):
-        """Test _reverse_map_library_selection_method_static handles list return."""
+        """A list mapping returns every DB spelling, so the filter can match all of them."""
         with patch("app.repositories.sample_helpers.reverse_map_field_value", return_value=["Mapped", "Other"]):
             result = SampleRepository._reverse_map_library_selection_method_static("PCR")
 
-        assert result == "Mapped"
+        assert result == ["Mapped", "Other"]
 
     def test_get_next_param_name(self):
         """Test _get_next_param_name."""

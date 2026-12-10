@@ -27,6 +27,7 @@ from app.repositories.subject_diagnosis_cypher import (
 )
 from app.core.diagnosis_category import diagnosis_category_filter_db_values
 from app.core.sample_unharmonized import is_rejected_harmonized_filter_value
+from app.repositories.sample_converters import diagnosis_dicts_from_record
 from app.repositories.sample_helpers import SD_CAT_MARKER, sequencing_file_by_index
 from app.repositories.sample_unharmonized_filters import (
     SEQUENCING_DCC_FILTERS,
@@ -37,14 +38,11 @@ from app.utils.cypher_builder import anatomic_site_member_predicate
 
 logger = get_logger(__name__)
 
-# Projection for diagnosis nodes in collect() results.
-# Returns only the 7 properties used by _record_to_sample(), avoiding transferring
-# full node objects (which carry all properties) across the driver connection.
-_DIAG_PROJ = (
-    "{diagnosis: d.diagnosis, diagnosis_comment: d.diagnosis_comment, "
-    "diagnosis_category: d.diagnosis_category, disease_phase: d.disease_phase, "
-    "tumor_grade: d.tumor_grade, age_at_diagnosis: d.age_at_diagnosis}"
-)
+# Diagnosis nodes are returned whole, never as a map projection such as
+# [d IN ds | {diagnosis: d.diagnosis, diagnosis_comment: d.diagnosis_comment, ...}]:
+# Memgraph 3.12 returns the FIRST element's map for every element when the map reads
+# two or more properties of the loop variable, so a multi-diagnosis sample showed one
+# node's values repeated.
 
 
 class SampleQueryCases:
@@ -225,7 +223,7 @@ class SampleQueryCases:
         OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
         
         WITH sa, st,
-             [d IN collect(DISTINCT d) WHERE d IS NOT NULL | {_DIAG_PROJ}] AS diagnoses,
+             [d IN collect(DISTINCT d) WHERE d IS NOT NULL] AS diagnoses,
              head(collect(DISTINCT pf)) AS pf,
              {sequencing_file_by_index("collect(DISTINCT sf)")} AS sf
         
@@ -251,7 +249,7 @@ class SampleQueryCases:
                 st = dict(record["st"]) if record.get("st") else None
                 sf = dict(record["sf"]) if record.get("sf") else None
                 pf = dict(record["pf"]) if record.get("pf") else None
-                diagnoses = [dict(d) for d in record["diagnoses"] if d is not None] if record.get("diagnoses") else None
+                diagnoses = diagnosis_dicts_from_record(record.get("diagnoses"))
                 if sa:
                     sample_obj = self._record_to_sample(sa, p, st, sf, pf, diagnoses, base_url)
                     if sample_obj:
@@ -593,7 +591,11 @@ class SampleQueryCases:
                         return []
                     # Use reverse mapping helper if available
                     reverse_mapped = self._reverse_map_library_selection_method_static(value)
-                    if reverse_mapped:
+                    if isinstance(reverse_mapped, list):
+                        # Several DB spellings map to this API value; match all of them.
+                        params[param_name] = reverse_mapped
+                        sf_conditions.append(f"sf.library_selection IN ${param_name}")
+                    elif reverse_mapped:
                         params[param_name] = reverse_mapped
                         sf_conditions.append(f"sf.library_selection = ${param_name}")
                     else:
@@ -748,7 +750,7 @@ class SampleQueryCases:
             # unlikely in normal use.
             with_collects.append("collect(DISTINCT d) AS all_diagnoses")
         else:
-            with_collects.append(f"[d IN collect(DISTINCT d) WHERE d IS NOT NULL | {_DIAG_PROJ}] AS diagnoses")
+            with_collects.append("[d IN collect(DISTINCT d) WHERE d IS NOT NULL] AS diagnoses")
 
         if has_pf_filters:
             with_collects.append("collect(DISTINCT pf) AS all_pfs")
@@ -895,8 +897,11 @@ class SampleQueryCases:
         # Build main query
         # After collecting and filtering, pick 1 node per type and paginate
         pick_clause_parts = []
-        if has_diagnosis_filters or needs_diagnosis_search:
-            pick_clause_parts.append(f"[d IN all_diagnoses WHERE d IS NOT NULL | {_DIAG_PROJ}] AS diagnoses")
+        diagnosis_filtered = has_diagnosis_filters or needs_diagnosis_search
+        if diagnosis_filtered:
+            # all_diagnoses holds only the nodes that matched the filter; it decides inclusion.
+            # The response shows every diagnosis node (added after pagination, below).
+            pick_clause_parts.append("[d IN all_diagnoses WHERE d IS NOT NULL] AS matched_diagnoses")
         else:
             pick_clause_parts.append("diagnoses")
         
@@ -913,6 +918,29 @@ class SampleQueryCases:
             pick_clause_parts.append("sf")
 
         pick_clause = ", ".join(pick_clause_parts)
+
+        # Diagnosis filters choose samples, not the diagnoses shown (same rule as the
+        # unfiltered list and GET /sample/{org}/{ns}/{name}). For the paged samples only,
+        # add the non-matching nodes AFTER the matching ones: the single-value fields
+        # (disease_phase, tumor_grade, age_at_diagnosis) are read from the first node, so
+        # they still come from a node that satisfied the filter.
+        # Experimental /sample-diagnosis uses this path too: since this change it also
+        # shows every diagnosis node (matching ones first), not only the matching ones.
+        if diagnosis_filtered:
+            post_pagination_diagnoses = (
+                "WITH sa, st, sf, pf, matched_diagnoses\n"
+                "        OPTIONAL MATCH (d_all:diagnosis)-[:of_diagnosis]->(sa)\n"
+                "        WITH sa, st, sf, pf, matched_diagnoses, collect(DISTINCT d_all) AS other_diagnoses\n"
+                "        WITH sa, st, sf, pf,\n"
+                "             matched_diagnoses + [x IN other_diagnoses WHERE NOT x IN matched_diagnoses] AS diagnoses,\n"
+                "             size(matched_diagnoses) AS matched_diagnosis_count\n"
+                "        "
+            )
+            # Python orders each group by guid and keeps the matching group first.
+            returned_diagnosis_vars = "diagnoses, matched_diagnosis_count"
+        else:
+            post_pagination_diagnoses = ""
+            returned_diagnosis_vars = "diagnoses"
 
         # Build pre-UNWIND block sequence (diagnosis first, then sf) and the study collection
         # string that threads all pre-UNWIND vars through each WITH clause.
@@ -955,10 +983,10 @@ class SampleQueryCases:
         ORDER BY toString(sa.sample_id), toString(st.study_id)
         SKIP $offset
         LIMIT $limit
-        // After pagination: OPTIONAL MATCH participant
+        {post_pagination_diagnoses}// After pagination: OPTIONAL MATCH participant
         OPTIONAL MATCH (sa)-[:of_sample]->(p:participant)
-        WITH sa, p, st, sf, pf, diagnoses
-        RETURN sa, p, st, sf, pf, diagnoses
+        WITH sa, p, st, sf, pf, {returned_diagnosis_vars}
+        RETURN sa, p, st, sf, pf, {returned_diagnosis_vars}
         """.strip()
         
         logger.debug("Case 3 query")
@@ -977,7 +1005,9 @@ class SampleQueryCases:
                 st = dict(record["st"]) if record.get("st") else None
                 sf = dict(record["sf"]) if record.get("sf") else None
                 pf = dict(record["pf"]) if record.get("pf") else None
-                diagnoses = [dict(d) for d in record["diagnoses"] if d is not None] if record.get("diagnoses") else None
+                diagnoses = diagnosis_dicts_from_record(
+                    record.get("diagnoses"), matched_count=record.get("matched_diagnosis_count")
+                )
                 if sa:
                     sample_obj = self._record_to_sample(sa, p, st, sf, pf, diagnoses, base_url)
                     if sample_obj:

@@ -1,14 +1,12 @@
 """
 Unit tests for uncovered branches in sample_diagnosis_search.py.
 
-Covers additional filter branches in both:
-- _get_samples_by_diagnosis_search (list/pagination method)
-- _get_samples_summary_diagnosis_search (summary method)
+Covers filter branches in _get_samples_summary_diagnosis_search.
 
 Filter branches tested: disease_phase (single + list mapping), tumor_grade,
 tumor_classification (valid + null-mapped), tumor_tissue_morphology,
 age_at_diagnosis (int + invalid), diagnosis_category, identifiers (single + multi),
-depositions (single + multi), return_total, and combined filters.
+depositions (single + multi), and combined filters.
 """
 
 import pytest
@@ -19,18 +17,6 @@ from app.repositories.sample import SampleRepository
 from app.lib.field_allowlist import FieldAllowlist
 from app.core.config import Settings
 from tests.unit.helpers import make_async_result
-
-
-def _sample_record(sample_id: str = "SAMP001", study_id: str = "phs001") -> dict:
-    """Minimal record dict that can be used as a fake DB row."""
-    return {
-        "sa": {"sample_id": sample_id},
-        "p": {"participant_id": "PART001"},
-        "st": {"study_id": study_id},
-        "sf": {},
-        "pf": {},
-        "diagnoses": [{"diagnosis": "leukemia"}],
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -330,6 +316,21 @@ class TestSummaryDiagnosisCategoryFilter:
         query: str = call_args[0][0]
         assert "dx.diagnosis_category" not in query
 
+    async def test_summary_diagnosis_category_only_runs_query(self, repository, mock_session):
+        """Category-only (no search term): /sample-diagnosis?diagnosis_category= summary."""
+        mock_session.run.return_value = make_async_result([{"total_count": 3}])
+
+        result = await repository._get_samples_summary_diagnosis_search(
+            {"diagnosis_category": "Glioma"}
+        )
+
+        mock_session.run.assert_called_once()
+        query = mock_session.run.call_args[0][0]
+        params = mock_session.run.call_args[0][1]
+        assert "CONTAINS" in query
+        assert params.get("diag_category_contains_term") == "Glioma"
+        assert result["counts"]["total"] == 3
+
 
 # ---------------------------------------------------------------------------
 # _get_samples_summary_diagnosis_search — identifiers filter
@@ -502,298 +503,3 @@ class TestSummaryAllFiltersCombined:
         assert params.get("diag_category_contains_term") == "Leukemia"
 
         assert result["counts"]["total"] == 99
-
-
-# ---------------------------------------------------------------------------
-# _get_samples_by_diagnosis_search — identifiers multi branch
-# ---------------------------------------------------------------------------
-
-@pytest.mark.unit
-class TestListIdentifiersMultiBranch:
-
-    async def test_list_search_with_identifiers_multi(self, repository, mock_session):
-        """|| separated identifiers expand into a list and use IN clause in list query."""
-        mock_session.run.return_value = make_async_result([_sample_record()])
-
-        await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia", "identifiers": "S1||S2"},
-            offset=0,
-            limit=20,
-        )
-
-        mock_session.run.assert_called_once()
-        call_args = mock_session.run.call_args
-        query: str = call_args[0][0]
-        params: dict = call_args[0][1]
-
-        assert "sa.sample_id IN $" in query
-        list_params = [v for v in params.values() if isinstance(v, list)]
-        assert any(set(lp) == {"S1", "S2"} for lp in list_params), (
-            f"Expected list ['S1','S2'] in params. Params: {params}"
-        )
-
-
-# ---------------------------------------------------------------------------
-# _get_samples_by_diagnosis_search — depositions multi branch
-# ---------------------------------------------------------------------------
-
-@pytest.mark.unit
-class TestListDepositionsMultiBranch:
-
-    async def test_list_search_with_depositions_multi(self, repository, mock_session):
-        """|| separated depositions expand into a list and appear in query."""
-        mock_session.run.return_value = make_async_result([_sample_record()])
-
-        await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia", "depositions": "STUDY1||STUDY2"},
-            offset=0,
-            limit=20,
-        )
-
-        mock_session.run.assert_called_once()
-        call_args = mock_session.run.call_args
-        query: str = call_args[0][0]
-        params: dict = call_args[0][1]
-
-        assert "sid IN $" in query
-        list_params = [v for v in params.values() if isinstance(v, list)]
-        assert any(
-            set(lp) == {"STUDY1", "STUDY2"} for lp in list_params
-        ), f"Expected list in params. Params: {params}"
-
-    async def test_list_search_with_depositions_single_pipe(self, repository, mock_session):
-        """|| string with one real token after strip goes into the single-element sub-branch."""
-        mock_session.run.return_value = make_async_result([_sample_record()])
-
-        await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia", "depositions": "STUDY1||"},
-            offset=0,
-            limit=20,
-        )
-
-        mock_session.run.assert_called_once()
-        call_args = mock_session.run.call_args
-        params: dict = call_args[0][1]
-        assert "STUDY1" in params.values()
-
-
-# ---------------------------------------------------------------------------
-# _get_samples_by_diagnosis_search — return_total=True
-# ---------------------------------------------------------------------------
-
-@pytest.mark.unit
-class TestListReturnTotal:
-
-    async def test_list_search_return_total(self, repository, mock_session):
-        """return_total=True causes two session.run calls: count query then list query."""
-
-        async def _count_gen():
-            yield {"total_count": 55}
-
-        count_result = AsyncMock()
-        count_result.__aiter__ = Mock(return_value=_count_gen())
-        count_result.consume = AsyncMock()
-
-        list_result = make_async_result([_sample_record()])
-        mock_session.run = AsyncMock(side_effect=[count_result, list_result])
-
-        result = await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia"},
-            offset=0,
-            limit=20,
-            return_total=True,
-        )
-
-        assert mock_session.run.call_count == 2, (
-            f"Expected 2 session.run calls, got {mock_session.run.call_count}"
-        )
-        assert isinstance(result, tuple)
-        samples, total = result
-        assert isinstance(samples, list)
-        assert total == 55
-
-    async def test_list_search_return_total_with_identifiers(self, repository, mock_session):
-        """return_total with identifiers filter: identifiers appear in count query too."""
-
-        async def _count_gen():
-            yield {"total_count": 2}
-
-        count_result = AsyncMock()
-        count_result.__aiter__ = Mock(return_value=_count_gen())
-        count_result.consume = AsyncMock()
-
-        list_result = make_async_result([_sample_record()])
-        mock_session.run = AsyncMock(side_effect=[count_result, list_result])
-
-        result = await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia", "identifiers": "SAMPLE1"},
-            offset=0,
-            limit=20,
-            return_total=True,
-        )
-
-        assert mock_session.run.call_count == 2
-        # Count query (first call) should also contain sample_id filter
-        count_query: str = mock_session.run.call_args_list[0][0][0]
-        assert "sa.sample_id" in count_query
-        samples, total = result
-        assert total == 2
-
-    async def test_list_search_return_total_count_error_falls_through(
-        self, repository, mock_session
-    ):
-        """If the count query raises, fall through without total (list still returned)."""
-        count_result = AsyncMock()
-        count_result.__aiter__ = Mock(side_effect=Exception("count DB failure"))
-        count_result.consume = AsyncMock()
-
-        list_result = make_async_result([_sample_record()])
-        mock_session.run = AsyncMock(side_effect=[count_result, list_result])
-
-        result = await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia"},
-            offset=0,
-            limit=20,
-            return_total=True,
-        )
-
-        # Even with count failure the list query runs and returns samples (no total)
-        assert isinstance(result, list)
-
-
-# ---------------------------------------------------------------------------
-# _get_samples_by_diagnosis_search — disease_phase filter (list-mapping branch)
-# ---------------------------------------------------------------------------
-
-@pytest.mark.unit
-class TestListDiseasePhaseFilter:
-
-    async def test_list_search_with_disease_phase_list_mapping(self, repository, mock_session):
-        """'Relapse' reverse-maps to a list → list query uses IN clause."""
-        mock_session.run.return_value = make_async_result([_sample_record()])
-
-        await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia", "disease_phase": "Relapse"},
-            offset=0,
-            limit=20,
-        )
-
-        mock_session.run.assert_called_once()
-        call_args = mock_session.run.call_args
-        query: str = call_args[0][0]
-        params: dict = call_args[0][1]
-
-        assert "IN $" in query
-        list_params = [v for v in params.values() if isinstance(v, list)]
-        assert any(
-            set(lp) == {"Recurrent Disease", "Relapse"} for lp in list_params
-        ), f"Expected Relapse list mapping in params. Params: {params}"
-
-    async def test_list_search_database_only_disease_phase_returns_empty(
-        self, repository, mock_session
-    ):
-        """database-only disease_phase value returns empty list without calling session."""
-        result = await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia", "disease_phase": "Recurrent Disease"},
-            offset=0,
-            limit=20,
-        )
-        assert result == []
-        mock_session.run.assert_not_called()
-
-    async def test_list_search_database_only_disease_phase_return_total(
-        self, repository, mock_session
-    ):
-        """database-only disease_phase with return_total=True returns ([], 0)."""
-        result = await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia", "disease_phase": "Recurrent Disease"},
-            offset=0,
-            limit=20,
-            return_total=True,
-        )
-        assert result == ([], 0)
-        mock_session.run.assert_not_called()
-
-
-# ---------------------------------------------------------------------------
-# _get_samples_by_diagnosis_search — tumor_classification null-mapped
-# ---------------------------------------------------------------------------
-
-@pytest.mark.unit
-class TestListTumorClassificationFilter:
-
-    async def test_list_search_with_invalid_tumor_classification_returns_empty(
-        self, repository, mock_session
-    ):
-        """null-mapped tumor_classification returns empty list without session call."""
-        result = await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia", "tumor_classification": "Local"},
-            offset=0,
-            limit=20,
-        )
-        assert result == []
-        mock_session.run.assert_not_called()
-
-    async def test_list_search_with_valid_tumor_classification(self, repository, mock_session):
-        """Valid tumor_classification is passed through to query params."""
-        mock_session.run.return_value = make_async_result([_sample_record()])
-
-        await repository._get_samples_by_diagnosis_search(
-            {"_diagnosis_search": "leukemia", "tumor_classification": "Primary"},
-            offset=0,
-            limit=20,
-        )
-
-        mock_session.run.assert_called_once()
-        call_args = mock_session.run.call_args
-        query: str = call_args[0][0]
-        assert "sa.tumor_spatial_extent IN" in query
-
-
-# ---------------------------------------------------------------------------
-# _get_samples_by_diagnosis_search — no search term early exit
-# ---------------------------------------------------------------------------
-
-@pytest.mark.unit
-class TestListNoSearchTermEarlyExit:
-
-    async def test_list_no_search_term_returns_empty(self, repository, mock_session):
-        result = await repository._get_samples_by_diagnosis_search({}, offset=0, limit=20)
-        assert result == []
-        mock_session.run.assert_not_called()
-
-    async def test_list_no_search_term_return_total_returns_tuple(
-        self, repository, mock_session
-    ):
-        result = await repository._get_samples_by_diagnosis_search(
-            {}, offset=0, limit=20, return_total=True
-        )
-        assert result == ([], 0)
-        mock_session.run.assert_not_called()
-
-    async def test_list_diagnosis_category_only_runs_query(self, repository, mock_session):
-        """Category-only (no search) uses substring path and hits the DB."""
-        mock_session.run.return_value = make_async_result([_sample_record()])
-
-        await repository._get_samples_by_diagnosis_search(
-            {"diagnosis_category": "Glioma"}, offset=0, limit=20
-        )
-
-        mock_session.run.assert_called()
-        query = mock_session.run.call_args[0][0]
-        assert "CONTAINS" in query
-        assert "diag_category_contains_term" in mock_session.run.call_args[0][1]
-
-    async def test_summary_diagnosis_category_only_runs_query(self, repository, mock_session):
-        mock_session.run.return_value = make_async_result([{"total_count": 3}])
-
-        result = await repository._get_samples_summary_diagnosis_search(
-            {"diagnosis_category": "Glioma"}
-        )
-
-        mock_session.run.assert_called_once()
-        query = mock_session.run.call_args[0][0]
-        params = mock_session.run.call_args[0][1]
-        assert "CONTAINS" in query
-        assert params.get("diag_category_contains_term") == "Glioma"
-        assert result["counts"]["total"] == 3

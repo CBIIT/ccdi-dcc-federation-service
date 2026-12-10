@@ -44,10 +44,9 @@ def sequencing_file_by_index(files_expr: str) -> str:
         "CASE WHEN picked IS NULL OR f.guid < picked.guid THEN f ELSE picked END)"
     )
 
-# Filters compatible with the internal diagnosis reverse-query helpers.
-# The summary path still routes to `_get_samples_summary_diagnosis_search`;
-# `/sample-diagnosis` list requests currently delegate through `get_samples()`
-# / Case 3 instead of `_get_samples_by_diagnosis_search`.
+# Filters compatible with the diagnosis-search summary helper.
+# `/sample-diagnosis` list requests go through `get_samples()` / Case 3.
+# The summary path still routes to `_get_samples_summary_diagnosis_search`.
 DIAGNOSIS_SEARCH_COMPATIBLE_FILTERS = frozenset({
     "identifiers", "depositions",
     "_diagnosis_search", "disease_phase",
@@ -61,15 +60,19 @@ class SampleHelpers:
     """Mixin class providing helper methods for SampleRepository."""
     
     @staticmethod
-    def _reverse_map_library_selection_method_static(api_value):
-        """Reverse map API value to database value for library_selection_method.
-        
+    def _reverse_map_library_selection_method_static(api_value: Any) -> str | list[str] | None:
+        """Reverse map API value to database value(s) for library_selection_method.
+
         Used for filtering - maps API values back to DB values.
         Uses centralized field mappings from config_data/field_mappings.json.
+        Returns every DB spelling when the mapping lists several (e.g. "Unspecified" ->
+        ["Other", "Unspecified"]): the count bucket holds all of them, so the filter must
+        match all of them (callers use IN for a list, = for a string).
         """
         result = reverse_map_field_value("library_selection_method", api_value)
-        # reverse_map_field_value can return a list, but for library_selection_method it should be a string
-        return result if isinstance(result, str) else (result[0] if isinstance(result, list) and result else None)
+        if isinstance(result, list):
+            return list(result) if result else None
+        return result if isinstance(result, str) else None
     
     @staticmethod
     def _categorize_filters(filters: Dict[str, Any]) -> Dict[str, Any]:

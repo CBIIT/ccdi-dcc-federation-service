@@ -45,6 +45,17 @@ from app.repositories.sample_summary import SampleSummary
 logger = get_logger(__name__)
 
 
+def _sorted_by_pagination_key(samples: Any) -> Any:
+    """Order a page by (sample_id, study_id) as strings, the key every list query
+    paginates on (``ORDER BY toString(sa.sample_id), toString(st.study_id)``)."""
+    if not isinstance(samples, list):
+        return samples
+    return sorted(
+        samples,
+        key=lambda sample: (str(sample.id.name), str(sample.id.namespace.name)),
+    )
+
+
 class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, SampleCount, SampleSummary, SampleConverters):
     """Repository for sample data operations."""
     
@@ -247,8 +258,6 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
         OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
         WITH sa, p, st, [d IN collect(DISTINCT d) WHERE d IS NOT NULL] AS diagnoses, head(collect(DISTINCT pf)) AS pf, {sequencing_file_by_index("collect(DISTINCT sf)")} AS sf
         RETURN sa, p, st, sf, pf, diagnoses
-        // Aggregations after LIMIT do not keep ORDER BY order: sort the page again
-        ORDER BY toString(sa.sample_id), toString(st.study_id)
         """.strip()
         else:
             # Has other filters (identifiers, anatomical_sites, tissue_type) - use standard query structure
@@ -285,8 +294,6 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
         OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
         WITH sa, p, st, [d IN collect(DISTINCT d) WHERE d IS NOT NULL] AS diagnoses, head(collect(DISTINCT pf)) AS pf, {sequencing_file_by_index("collect(DISTINCT sf)")} AS sf
         RETURN sa, p, st, sf, pf, diagnoses
-        // Aggregations after LIMIT do not keep ORDER BY order: sort the page again
-        ORDER BY toString(sa.sample_id), toString(st.study_id)
         """.strip()
         
         logger.info(
@@ -337,7 +344,29 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
         return_total: bool = False
     ) -> Union[List[Sample], Tuple[List[Sample], int]]:
         """
-        Get paginated list of samples with filtering.
+        Get paginated list of samples with filtering, in pagination order.
+
+        Every list query aggregates (diagnoses, files) after ORDER BY ... SKIP/LIMIT, and
+        Memgraph does not keep the row order through that aggregation. The page is re-sorted
+        here by the same key the queries paginate on. A Cypher ORDER BY after RETURN does
+        the same but cost ~1.3s on large depositions pages (2026-12-09 measurement).
+        """
+        result = await self._get_samples_page(filters, offset, limit, base_url, return_total)
+        if isinstance(result, tuple):
+            samples, total = result
+            return _sorted_by_pagination_key(samples), total
+        return _sorted_by_pagination_key(result)
+
+    async def _get_samples_page(
+        self,
+        filters: Dict[str, Any],
+        offset: int = 0,
+        limit: int = 20,
+        base_url: Optional[str] = None,
+        return_total: bool = False
+    ) -> Union[List[Sample], Tuple[List[Sample], int]]:
+        """
+        Get paginated list of samples with filtering (rows in query order).
         
         Args:
             filters: Dictionary of field filters
@@ -603,8 +632,6 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
              head(collect(DISTINCT pf)) AS pf,
              sf
         RETURN sa, p, st, sf, pf, diagnoses
-        // Aggregations after LIMIT do not keep ORDER BY order: sort the page again
-        ORDER BY toString(sa.sample_id), toString(st.study_id)
         """.strip()
         
         logger.info(
@@ -787,8 +814,6 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
              pf,
              {sequencing_file_by_index("collect(DISTINCT sf)")} AS sf
         RETURN sa, p, st, sf, pf, diagnoses
-        // Aggregations after LIMIT do not keep ORDER BY order: sort the page again
-        ORDER BY toString(sa.sample_id), toString(st.study_id)
         """.strip()
         
         logger.info(

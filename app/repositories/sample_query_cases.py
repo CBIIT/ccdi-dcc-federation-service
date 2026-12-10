@@ -231,8 +231,6 @@ class SampleQueryCases:
         OPTIONAL MATCH (sa)-[:of_sample]->(p:participant)
         WITH sa, p, st, sf, pf, diagnoses
         RETURN sa, p, st, sf, pf, diagnoses
-        // Aggregations after LIMIT do not keep ORDER BY order: sort the page again
-        ORDER BY toString(sa.sample_id), toString(st.study_id)
         """.strip()
         
         logger.debug("Case 1 query")
@@ -989,8 +987,6 @@ class SampleQueryCases:
         OPTIONAL MATCH (sa)-[:of_sample]->(p:participant)
         WITH sa, p, st, sf, pf, {returned_diagnosis_vars}
         RETURN sa, p, st, sf, pf, {returned_diagnosis_vars}
-        // Aggregations after LIMIT do not keep ORDER BY order: sort the page again
-        ORDER BY toString(sa.sample_id), toString(st.study_id)
         """.strip()
         
         logger.debug("Case 3 query")

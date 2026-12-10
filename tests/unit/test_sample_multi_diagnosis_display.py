@@ -331,7 +331,16 @@ async def test_diagnosis_filtered_rows_keep_matching_nodes_first_after_ordering(
 
 # --- rows inside a page keep the pagination order -------------------------------------------
 
-PAGE_ORDER = "ORDER BY toString(sa.sample_id), toString(st.study_id)"
+
+def _page_row(sample_id: str, study_id: str) -> dict[str, Any]:
+    return {"sa": {"sample_id": sample_id}, "p": PARTICIPANT, "st": {"study_id": study_id},
+            "sf": None, "pf": None, "diagnoses": [DIAG_A]}
+
+
+# Deliberately shuffled, as Memgraph returns them after an aggregation following LIMIT.
+SHUFFLED_PAGE = [_page_row("S3", "phs1"), _page_row("S1", "phs2"), _page_row("S10", "phs1"),
+                 _page_row("S1", "phs1"), _page_row("S2", "phs1")]
+PAGE_ORDER = [("S1", "phs1"), ("S1", "phs2"), ("S10", "phs1"), ("S2", "phs1"), ("S3", "phs1")]
 
 
 @pytest.mark.unit
@@ -341,21 +350,33 @@ PAGE_ORDER = "ORDER BY toString(sa.sample_id), toString(st.study_id)"
     [
         pytest.param({}, id="unfiltered-case1"),
         pytest.param({"tissue_type": "Tumor"}, id="sample-filter-case1"),
-        pytest.param({"depositions": "phs000001"}, id="depositions-early-pagination"),
-        pytest.param({"identifiers": "S1", "depositions": "phs000001"}, id="early-pagination-with-filters"),
+        pytest.param({"depositions": "phs1"}, id="depositions-early-pagination"),
+        pytest.param({"identifiers": "S1", "depositions": "phs1"}, id="early-pagination-with-filters"),
         pytest.param({"library_strategy": "WGS"}, id="sequencing-file-reverse"),
         pytest.param({"preservation_method": "FFPE"}, id="pathology-file-reverse"),
         pytest.param({"tissue_type": "Tumor", "library_strategy": "WGS"}, id="case3-no-diagnosis-filter"),
-        pytest.param({"disease_phase": "Relapse"}, id="case3-diagnosis-filter"),
+        pytest.param({"disease_phase": "Initial Diagnosis"}, id="case3-diagnosis-filter"),
         pytest.param({"_diagnosis_search": "blast"}, id="case3-diagnosis-search"),
     ],
 )
-async def test_list_query_re_sorts_the_page_after_post_pagination_aggregation(filters: dict[str, Any]) -> None:
-    """collect()/head(collect()) after LIMIT does not keep ORDER BY order, so every list
-    query sorts the page again with the same key it paginated on."""
-    repo, session = _repository([])
+async def test_page_rows_come_back_in_pagination_order(filters: dict[str, Any]) -> None:
+    """Aggregations after LIMIT do not keep ORDER BY order; the page is re-sorted by the
+    pagination key (sample_id, study_id as strings) in Python, not with a Cypher ORDER BY."""
+    repo, session = _repository(SHUFFLED_PAGE)
 
-    await repo.get_samples(filters, offset=0, limit=10)
+    samples = await repo.get_samples(filters, offset=0, limit=10)
 
+    assert [(s.id.name, s.id.namespace.name) for s in samples] == PAGE_ORDER
     list_query = next(q for q in _queries(session) if "SKIP $offset" in q and "RETURN sa, p, st" in q)
-    assert list_query.rstrip().endswith(PAGE_ORDER)
+    assert not list_query.rstrip().endswith("toString(st.study_id)")  # no extra DB sort
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_page_order_is_kept_when_the_total_is_returned_too() -> None:
+    repo, _ = _repository(SHUFFLED_PAGE)
+
+    result = await repo.get_samples({"depositions": "phs1"}, offset=0, limit=10, return_total=True)
+
+    samples = result[0] if isinstance(result, tuple) else result
+    assert [(s.id.name, s.id.namespace.name) for s in samples] == PAGE_ORDER

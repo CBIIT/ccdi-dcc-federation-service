@@ -12,6 +12,7 @@ from app.core.field_mappings import (
     is_null_mapped_value,
     reverse_map_field_value,
 )
+from app.core.sample_unharmonized import is_rejected_harmonized_filter_value
 from app.core.logging import get_logger
 from app.core.sample_unharmonized import is_rejected_harmonized_filter_value
 from app.repositories.subject_diagnosis_cypher import (

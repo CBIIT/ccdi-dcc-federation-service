@@ -68,6 +68,12 @@ The `diagnosis_category` query parameter matches the **full** `diagnosis_categor
 with a case-insensitive **substring**. With `search`, both apply as **AND** on the same
 diagnosis node.
 
+Diagnosis filters choose **which samples** are returned, not which diagnoses are shown:
+each returned sample lists **all** of its diagnosis nodes, with the nodes that matched
+the filter first. `disease_phase`, `tumor_grade` and `age_at_diagnosis` come from the
+first matching node. The harmonized `diagnosis_category` also comes from that node; only
+when it has no harmonized category is one taken from the sample's other diagnosis nodes.
+
 ### Pagination
 
 This endpoint is paginated. Users may override the default pagination

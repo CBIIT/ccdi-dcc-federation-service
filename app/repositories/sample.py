@@ -30,7 +30,7 @@ from app.core.field_mappings import (
     get_null_mappings,
 )
 from app.core.sample_unharmonized import is_rejected_harmonized_filter_value
-from app.repositories.sample_converters import SampleConverters
+from app.repositories.sample_converters import SampleConverters, diagnosis_dicts_from_record
 from app.repositories.sample_diagnosis_search import SampleDiagnosisSearch
 from app.repositories.sample_query_cases import SampleQueryCases
 from app.utils.cypher_builder import anatomic_site_member_predicate
@@ -245,8 +245,10 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
         OPTIONAL MATCH (d:diagnosis)-[:of_diagnosis]->(sa)
         OPTIONAL MATCH (pf:pathology_file)-[:of_pathology_file]->(sa)
         OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
-        WITH sa, p, st, head(collect(DISTINCT d)) AS diagnoses, head(collect(DISTINCT pf)) AS pf, {sequencing_file_by_index("collect(DISTINCT sf)")} AS sf
+        WITH sa, p, st, [d IN collect(DISTINCT d) WHERE d IS NOT NULL] AS diagnoses, head(collect(DISTINCT pf)) AS pf, {sequencing_file_by_index("collect(DISTINCT sf)")} AS sf
         RETURN sa, p, st, sf, pf, diagnoses
+        // Aggregations after LIMIT do not keep ORDER BY order: sort the page again
+        ORDER BY toString(sa.sample_id), toString(st.study_id)
         """.strip()
         else:
             # Has other filters (identifiers, anatomical_sites, tissue_type) - use standard query structure
@@ -271,7 +273,8 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
         UNWIND combined AS sid
         MATCH (st:study)
         WHERE st.study_id = sid
-        WITH sa, st
+        // st2_list + st1_list is a concatenation: dedupe (sample, study) before paging
+        WITH DISTINCT sa, st
         ORDER BY toString(sa.sample_id), toString(st.study_id)
         SKIP $offset
         LIMIT $limit
@@ -280,8 +283,10 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
         OPTIONAL MATCH (d:diagnosis)-[:of_diagnosis]->(sa)
         OPTIONAL MATCH (pf:pathology_file)-[:of_pathology_file]->(sa)
         OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
-        WITH sa, p, st, head(collect(DISTINCT d)) AS diagnoses, head(collect(DISTINCT pf)) AS pf, {sequencing_file_by_index("collect(DISTINCT sf)")} AS sf
+        WITH sa, p, st, [d IN collect(DISTINCT d) WHERE d IS NOT NULL] AS diagnoses, head(collect(DISTINCT pf)) AS pf, {sequencing_file_by_index("collect(DISTINCT sf)")} AS sf
         RETURN sa, p, st, sf, pf, diagnoses
+        // Aggregations after LIMIT do not keep ORDER BY order: sort the page again
+        ORDER BY toString(sa.sample_id), toString(st.study_id)
         """.strip()
         
         logger.info(
@@ -307,7 +312,7 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
                 st = dict(record["st"]) if record.get("st") else None
                 sf = dict(record["sf"]) if record.get("sf") else None
                 pf = dict(record["pf"]) if record.get("pf") else None
-                diagnoses = dict(record["diagnoses"]) if record.get("diagnoses") else None
+                diagnoses = diagnosis_dicts_from_record(record.get("diagnoses"))
                 if sa:
                     sample_obj = self._record_to_sample(sa, p, st, sf, pf, diagnoses, base_url)
                     if sample_obj:
@@ -503,7 +508,11 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
                     return [] if not return_total else ([], 0)
                 db_value = SampleRepository._reverse_map_library_selection_method_static(value)
                 params[param_name] = db_value
-                where_conditions.append(f"sf.library_selection = ${param_name}")
+                if isinstance(db_value, list):
+                    # Several DB spellings map to this API value; match all of them.
+                    where_conditions.append(f"sf.library_selection IN ${param_name}")
+                else:
+                    where_conditions.append(f"sf.library_selection = ${param_name}")
 
             elif field == "specimen_molecular_analyte_type":
                 # Check if invalid value
@@ -590,10 +599,12 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
         OPTIONAL MATCH (d:diagnosis)-[:of_diagnosis]->(sa)
         OPTIONAL MATCH (pf:pathology_file)-[:of_pathology_file]->(sa)
         WITH sa, p, st,
-             head(collect(DISTINCT d)) AS diagnoses,
+             [d IN collect(DISTINCT d) WHERE d IS NOT NULL] AS diagnoses,
              head(collect(DISTINCT pf)) AS pf,
              sf
         RETURN sa, p, st, sf, pf, diagnoses
+        // Aggregations after LIMIT do not keep ORDER BY order: sort the page again
+        ORDER BY toString(sa.sample_id), toString(st.study_id)
         """.strip()
         
         logger.info(
@@ -635,7 +646,7 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
                     st = dict(st_node) if st_node else {}
                     sf = dict(sf_node) if sf_node else {}
                     pf = dict(pf_node) if pf_node else {}
-                    diagnoses = dict(diagnoses_node) if diagnoses_node else {}
+                    diagnoses = diagnosis_dicts_from_record(diagnoses_node)
                     
                     sample = self._record_to_sample(sa, p, st, sf, pf, diagnoses, base_url=base_url)
                     samples.append(sample)
@@ -772,10 +783,12 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
         OPTIONAL MATCH (d:diagnosis)-[:of_diagnosis]->(sa)
         OPTIONAL MATCH (sf:sequencing_file)-[:of_sequencing_file]->(sa)
         WITH sa, p, st,
-             head(collect(DISTINCT d)) AS diagnoses,
+             [d IN collect(DISTINCT d) WHERE d IS NOT NULL] AS diagnoses,
              pf,
              {sequencing_file_by_index("collect(DISTINCT sf)")} AS sf
         RETURN sa, p, st, sf, pf, diagnoses
+        // Aggregations after LIMIT do not keep ORDER BY order: sort the page again
+        ORDER BY toString(sa.sample_id), toString(st.study_id)
         """.strip()
         
         logger.info(
@@ -818,7 +831,7 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
                     st = dict(st_node) if st_node else {}
                     sf = dict(sf_node) if sf_node else {}
                     pf = dict(pf_node) if pf_node else {}
-                    diagnoses = dict(diagnoses_node) if diagnoses_node else {}
+                    diagnoses = diagnosis_dicts_from_record(diagnoses_node)
                     
                     sample = self._record_to_sample(sa, p, st, sf, pf, diagnoses, base_url=base_url)
                     samples.append(sample)
@@ -925,12 +938,10 @@ class SampleRepository(SampleDiagnosisSearch, SampleQueryCases, SampleHelpers, S
         st = dict(st_node) if st_node else {}
         sf = dict(sf_node) if sf_node else {}
         pf = dict(pf_node) if pf_node else {}
-        diagnoses = [dict(d) if d else {} for d in diagnoses_nodes]
+        # Every diagnosis node, same as the /sample list (not only the first one).
+        diagnoses = diagnosis_dicts_from_record(diagnoses_nodes)
         
-        # Handle diagnoses - take first one if it's a list
-        diagnoses_dict = diagnoses[0] if diagnoses and isinstance(diagnoses, list) and len(diagnoses) > 0 else (diagnoses if isinstance(diagnoses, dict) else None)
-        
-        sample = self._record_to_sample(sa, p, st, sf, pf, diagnoses_dict, base_url=base_url)
+        sample = self._record_to_sample(sa, p, st, sf, pf, diagnoses, base_url=base_url)
         
         logger.debug("Found sample", organization=organization, namespace=namespace, name=name)
         

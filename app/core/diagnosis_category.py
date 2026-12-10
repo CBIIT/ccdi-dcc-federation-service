@@ -102,6 +102,7 @@ def build_diagnosis_category_fields(
     raw_tokens: list[str],
     key_prefix: str,
     promote_case_variant: bool = True,
+    primary_count: Optional[int] = None,
 ) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
     """
     Build one harmonized diagnosis category + numbered dcc_* unharmonized entries.
@@ -113,6 +114,11 @@ def build_diagnosis_category_fields(
     case (e.g. ``medulloblastoma``), keep the raw token under dcc_* and link it via
     ``ancestors`` (subject, FEDERATION-766). False keeps the earlier sample behaviour:
     the token is treated as an exact match and omitted from dcc_*.
+
+    primary_count: when set, the harmonized value is picked from the first
+    ``primary_count`` raw tokens (native first, then alias) and only falls back to the
+    remaining tokens when those have neither. /sample passes the first diagnosis node's
+    token count so the category comes from the same node as disease_phase etc.
     """
     # Dedupe by raw string, preserve order
     ordered = list(dict.fromkeys(raw_tokens))
@@ -122,6 +128,12 @@ def build_diagnosis_category_fields(
 
     natives = [(i, c) for i, c in enumerate(classified) if c[0] == "native"]
     aliases = [(i, c) for i, c in enumerate(classified) if c[0] == "alias"]
+    if primary_count is not None:
+        primary_end = len(dict.fromkeys(raw_tokens[:primary_count]))
+        primary_natives = [n for n in natives if n[0] < primary_end]
+        primary_aliases = [a for a in aliases if a[0] < primary_end]
+        if primary_natives or primary_aliases:
+            natives, aliases = primary_natives, primary_aliases
 
     regular: Optional[dict[str, Any]] = None
     skip_index: Optional[int] = None  # exact native PV match is omitted from dcc_*
@@ -182,13 +194,16 @@ def build_diagnosis_category_fields(
 
 def build_sample_diagnosis_category_fields(
     raw_tokens: list[str],
+    primary_count: Optional[int] = None,
 ) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
     """Sample wrapper — keys use ``dcc_diagnosis_category_<n>``.
 
     Case-variant promotion is off: /sample output is out of scope for FEDERATION-766.
+    ``primary_count``: see ``build_diagnosis_category_fields``.
     """
     return build_diagnosis_category_fields(
-        raw_tokens, "dcc_diagnosis_category", promote_case_variant=False
+        raw_tokens, "dcc_diagnosis_category", promote_case_variant=False,
+        primary_count=primary_count,
     )
 
 

@@ -1041,7 +1041,9 @@ RETURN count(*) AS total_count
                     # Invalid value - add impossible condition to return empty results
                     sf_match_conditions.append("false")
                 else:
-                    sf_match_conditions.append(f"sf.library_selection = ${library_selection_method_param}")
+                    # The param holds a list when several DB spellings map to the API value.
+                    operator = "IN" if isinstance(params.get(library_selection_method_param), list) else "="
+                    sf_match_conditions.append(f"sf.library_selection {operator} ${library_selection_method_param}")
 
             # Check library_strategy
             if library_strategy_param is not None:
@@ -1664,7 +1666,11 @@ RETURN count(*) AS total_count
                     return {"counts": {"total": 0}}
                 db_value = self._reverse_map_library_selection_method_static(value)
                 params[param_name] = db_value
-                where_conditions.append(f"sf.library_selection = ${param_name}")
+                if isinstance(db_value, list):
+                    # Several DB spellings map to this API value; match all of them.
+                    where_conditions.append(f"sf.library_selection IN ${param_name}")
+                else:
+                    where_conditions.append(f"sf.library_selection = ${param_name}")
 
             elif field == "specimen_molecular_analyte_type":
                 if is_rejected_harmonized_filter_value(

@@ -12,7 +12,7 @@
       "reverse_mappings": {
         "Poly-A Enriched Genomic Library": "PolyA",
         "Not applicable": "Not Applicable",
-        "Unspecified": "Other"
+        "Unspecified": ["Other", "Unspecified"]
       }
     },
     "library_source_material": {

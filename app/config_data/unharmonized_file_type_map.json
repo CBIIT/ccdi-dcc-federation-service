@@ -23,6 +23,12 @@
       "comment": "Compressed genomic signal/coverage track"
     }
   },
+  "cloupe": {
+    "dcc_file_type": {
+      "value": "cloupe",
+      "comment": null
+    }
+  },
   "cnn": {
     "dcc_file_type": {
       "value": "cnn",
@@ -71,6 +77,12 @@
       "comment": "Neuroscience and neuroradiology imaging data"
     }
   },
+  "parquet": {
+    "dcc_file_type": {
+      "value": "parquet",
+      "comment": "A columnar self-describing binary layout"
+    }
+  },
   "psm": {
     "dcc_file_type": {
       "value": "psm",
@@ -111,6 +123,12 @@
     "dcc_file_type": {
       "value": "tif",
       "comment": "Tagged Image File Format"
+    }
+  },
+  "ubam": {
+    "dcc_file_type": {
+      "value": "ubam",
+      "comment": "BAM file without alignment/mapping information"
     }
   },
   "vms": {

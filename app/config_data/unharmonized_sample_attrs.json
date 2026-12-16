@@ -200,14 +200,6 @@
         "url": "https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_selection="
       }
     },
-    "Random PCR": {
-      "value": "Random PCR",
-      "details": {
-        "method": null,
-        "harmonizer": "diagnosis_classification_system",
-        "url": "https://clinicalcommons.ccdi.cancer.gov/exploreFiles?library_selection="
-      }
-    },
     "Reduced Representation": {
       "value": "Reduced Representation",
       "details": {

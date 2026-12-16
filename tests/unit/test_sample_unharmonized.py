@@ -90,7 +90,7 @@ def test_sample_attrs_passthrough_keys_exclude_mapped_attrs():
     selection = sample_attrs_passthrough_keys("library_selection_method")
     assert "Restriction Digest" in selection
     assert "cDNA Oligo dT" in selection
-    assert "Random PCR" in selection
+    assert "Random PCR" not in selection  # harmonized library_selection_method value
     assert "PolyA" not in selection  # maps → Poly-A Enriched Genomic Library
 
     assert "Fixation" in sample_attrs_passthrough_keys("preservation_method")

@@ -206,7 +206,7 @@ def test_invalid_map_json_omits_file_type(tmp_path, monkeypatch):
     assert "dcc_file_type" not in build_file_unharmonized(NODE)
 
 
-def test_map_file_has_twenty_one_raw_types():
+def test_map_file_includes_transformed_raw_types():
     data = json.loads(
         (
             Path(__file__).resolve().parents[2]
@@ -214,7 +214,14 @@ def test_map_file_has_twenty_one_raw_types():
         ).read_text()
     )
     assert "unharmonized" not in data
-    assert len(data) == 21
+    assert len(data) == 24
+    assert data["cloupe"]["dcc_file_type"]["comment"] is None
+    assert data["parquet"]["dcc_file_type"]["comment"] == (
+        "A columnar self-describing binary layout"
+    )
+    assert data["ubam"]["dcc_file_type"]["comment"] == (
+        "BAM file without alignment/mapping information"
+    )
 
 
 def test_wrapped_unharmonized_key_is_unwrapped(tmp_path, monkeypatch):

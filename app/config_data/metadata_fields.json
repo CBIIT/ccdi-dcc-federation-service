@@ -276,7 +276,7 @@
         "wiki_url": null,
         "standard": {
           "name": "caDSR CDE 12217251 v1.00",
-          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=12217251%20and%20ver_nr=1.0"
+          "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=12217251%20and%20ver_nr=1"
         }
       },
       {
@@ -284,7 +284,7 @@
         "path": "dcc_diagnosis_category_<n>",
         "wiki_url": null,
         "standard": {
-          "name": "caDSR CDE 6161017 v1.0",
+          "name": "caDSR CDE 6161017 v1.00",
           "url": "https://cadsr.cancer.gov/onedata/dmdirect/NIH/NCI/CO/CDEDD?filter=CDEDD.ITEM_ID=6161017%20and%20ver_nr=1"
         },
         "details": {

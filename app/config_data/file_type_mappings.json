@@ -10,8 +10,9 @@
       "bed": "BED",
       "bif": "Binary Format",
       "bw": "bigWig",
-      "cnn": "Binary Format",
-      "cnr": "Binary Format",
+      "cloupe": "Binary Format",
+      "cnn": "Plain Text Data Format",
+      "cnr": "Plain Text Data Format",
       "cns": "CNS",
       "cram": "CRAM",
       "crai": "CRAI",
@@ -31,11 +32,11 @@
       "json": "JSON",
       "mrxs": "Binary Format",
       "maf": "MAF",
-      "mzid": "Binary Format",
+      "mzid": "mzIdentML",
       "mzml": "mzML",
       "ndpi": "TIFF",
       "nifti": "NIFTI Format",
-      "parquet": "Parquet",
+      "parquet": "Binary Format",
       "pdf": "PDF",
       "ped": "PED",
       "png": "PNG",
@@ -56,6 +57,7 @@
       "tif": "TIFF",
       "tiff": "TIFF",
       "txt": "TXT",
+      "ubam": "BAM",
       "vcf": "VCF",
       "vms": "TIFF",
       "vmu": "Binary Format",
@@ -65,7 +67,10 @@
     },
     "null_mappings": [],
     "reverse_mappings": {
-      "BAM": "bam",
+      "BAM": [
+        "bam",
+        "ubam"
+      ],
       "BAI": [
         "bai",
         "bam_index"
@@ -74,11 +79,10 @@
       "BED": "bed",
       "Binary Format": [
         "bif",
-        "cnn",
-        "cnr",
+        "cloupe",
         "csi",
         "mrxs",
-        "mzid",
+        "parquet",
         "sas7bdat",
         "vmu"
       ],
@@ -102,6 +106,7 @@
       "JPG": "jpg",
       "JSON": "json",
       "MAF": "maf",
+      "mzIdentML": "mzid",
       "mzML": "mzml",
       "TIFF": [
         "ndpi",
@@ -111,7 +116,6 @@
         "vms"
       ],
       "NIFTI Format": "nifti",
-      "Parquet": "parquet",
       "PDF": "pdf",
       "PED": "ped",
       "PNG": "png",
@@ -126,7 +130,11 @@
       ],
       "rds": "rds",
       "SEG": "seg",
-      "Plain Text Data Format": "selfsm",
+      "Plain Text Data Format": [
+        "cnn",
+        "cnr",
+        "selfsm"
+      ],
       "SVG": "svg",
       "SVS": "svs",
       "TAR": "tar",

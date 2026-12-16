@@ -834,7 +834,7 @@ def get_file_filters(
         alias="metadata.unharmonized.dcc_data_category",
         description=(
             "Case-insensitive match on any one data category of the file.\n\n"
-            "**Example:** `?metadata.unharmonized.dcc_data_category=Sequencing||Clinical`"
+            "**Example:** `?metadata.unharmonized.dcc_data_category=Sequencing`"
         ),
     ),
     request: Request = None

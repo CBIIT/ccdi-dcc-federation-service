@@ -524,8 +524,8 @@ def test_sample_metadata_fields_list_dcc_entries():
         ("dcc_library_strategy", "6273393", "v2.0"),
         ("dcc_fixation_embedding_method", "8028962", "v3.0"),
         ("dcc_library_source_molecule", "15063661", "v1.0"),
-        ("dcc_disease_phase", "12217251", "v1.0"),
-        ("dcc_diagnosis_category_<n>", "6161017", "v1.0"),
+        ("dcc_disease_phase", "12217251", "v1.00"),
+        ("dcc_diagnosis_category_<n>", "6161017", "v1.00"),
     ]
     by_path = {field["path"]: field for field in fields}
     for path, cde, version in expected:
@@ -536,4 +536,6 @@ def test_sample_metadata_fields_list_dcc_entries():
         assert cde in field["standard"]["name"]
         assert version in field["standard"]["name"]
         assert cde in field["standard"]["url"]
+        if path == "dcc_disease_phase":
+            assert field["standard"]["url"].endswith("ver_nr=1")
 

@@ -10,6 +10,7 @@ from app.core.file_unharmonized import (
     build_file_unharmonized,
     clear_file_unharmonized_cache,
     delist_access_value,
+    get_file_type_map_entry,
 )
 
 BASE = "https://clinicalcommons.ccdi.cancer.gov/exploreFiles"
@@ -82,6 +83,21 @@ def test_file_type_entry_case_insensitive_keeps_raw_value():
     assert entry["comment"] == "Compressed genomic signal/coverage track"
 
 
+def test_scalar_and_blank_values_follow_the_field_rules():
+    node = {
+        "file_name": 42,
+        "file_type": "   ",
+        "data_category": ["Sequencing", None, "  ", "Clinical"],
+    }
+    out = build_file_unharmonized(node)
+    assert out["dcc_file_name"] == {"value": 42}
+    assert "dcc_file_type" not in out
+    assert out["dcc_data_category"]["value"] == "Sequencing;Clinical"
+    assert "dcc_data_category" not in build_file_unharmonized({"data_category": ""})
+    assert get_file_type_map_entry("  ") is None
+    assert get_file_type_map_entry(None) is None
+
+
 def test_data_category_joined_and_linked():
     entry = build_file_unharmonized(NODE)["dcc_data_category"]
     assert entry["value"] == "Sequencing;Simple Nucleotide Variation"
@@ -114,6 +130,8 @@ def test_empty_data_category_list_omitted(value):
         (None, None),
         ("['/open']", "/open"),
         ("['*']", "*"),
+        ("   ", None),
+        (7, "7"),
     ],
 )
 def test_delist_access_value_shapes(raw, expected):
@@ -154,6 +172,30 @@ def test_missing_map_file_omits_file_type_and_warns(monkeypatch, caplog):
     assert "dcc_file_name" in out
     assert caplog.records
     assert caplog.records[0].levelno == logging.WARNING
+
+
+def test_non_object_map_omits_file_type(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "map.json"
+    path.write_text("[1]", encoding="utf-8")
+    monkeypatch.setattr("app.core.file_unharmonized._MAP_PATH", path)
+    clear_file_unharmonized_cache()
+    with caplog.at_level(logging.WARNING):
+        out = build_file_unharmonized(NODE)
+    assert "dcc_file_type" not in out
+    assert any("JSON object" in record.message for record in caplog.records)
+
+
+def test_non_object_map_entry_is_skipped(tmp_path, monkeypatch):
+    path = tmp_path / "map.json"
+    path.write_text(
+        json.dumps({"bw": "not-an-entry", "cnn": {"dcc_file_type": {"value": "cnn"}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("app.core.file_unharmonized._MAP_PATH", path)
+    clear_file_unharmonized_cache()
+    assert "dcc_file_type" not in build_file_unharmonized(NODE)
+    kept = build_file_unharmonized({**NODE, "file_type": "cnn"})
+    assert kept["dcc_file_type"]["value"] == "cnn"
 
 
 def test_invalid_map_json_omits_file_type(tmp_path, monkeypatch):

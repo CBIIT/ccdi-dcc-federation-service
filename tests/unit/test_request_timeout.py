@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.request_timeout import RequestTimeoutMiddleware, _retiring
+from app.core.request_timeout import RequestTimeoutMiddleware, _retire, _retiring
 
 Message = dict[str, Any]
 Receive = Callable[[], Awaitable[Message]]
@@ -143,6 +143,128 @@ async def test_inner_request_is_cancelled_when_timeout_response_send_fails() -> 
         await middleware({"type": "http", "method": "GET", "path": "/slow"}, receive, send)
 
     await asyncio.wait_for(inner_cancelled.wait(), timeout=1)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_retire_ignores_a_finished_task() -> None:
+    async def finished() -> None:
+        return None
+
+    task = asyncio.create_task(finished())
+    await task
+    await _retire(task)
+    assert task.done()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_retire_swallows_a_non_cancel_error() -> None:
+    async def fails_after_cancel() -> None:
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            raise RuntimeError("cleanup failed")
+
+    task = asyncio.create_task(fails_after_cancel())
+    await asyncio.sleep(0)
+    await _retire(task)
+    assert task.done()
+    assert isinstance(task.exception(), RuntimeError)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_finished_inner_exception_propagates() -> None:
+    async def boom(scope: Message, receive: Receive, send: Send) -> None:
+        raise RuntimeError("query failed")
+
+    async def send(message: Message) -> None:
+        return None
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    middleware = RequestTimeoutMiddleware(boom, timeout_seconds=5)
+    with pytest.raises(RuntimeError, match="query failed"):
+        await middleware({"type": "http", "method": "GET", "path": "/boom"}, receive, send)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_cancelling_the_middleware_cancels_the_inner_request() -> None:
+    inner_cancelled = asyncio.Event()
+
+    async def slow_app(scope: Message, receive: Receive, send: Send) -> None:
+        try:
+            await asyncio.sleep(30)
+        finally:
+            inner_cancelled.set()
+
+    async def send(message: Message) -> None:
+        return None
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    middleware = RequestTimeoutMiddleware(slow_app, timeout_seconds=5)
+    running = asyncio.create_task(
+        middleware({"type": "http", "method": "GET", "path": "/slow"}, receive, send)
+    )
+    await asyncio.sleep(0)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    await asyncio.wait_for(inner_cancelled.wait(), timeout=1)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_timeout_after_response_started_does_not_send_another_status() -> None:
+    sent: list[Message] = []
+
+    async def started_then_hangs(scope: Message, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await asyncio.sleep(30)
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    middleware = RequestTimeoutMiddleware(started_then_hangs, timeout_seconds=0.05)
+    await middleware({"type": "http", "method": "GET", "path": "/slow"}, receive, send)
+    assert [message.get("status") for message in sent] == [200]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_late_inner_send_is_dropped_after_timeout() -> None:
+    release_send = asyncio.Event()
+    sent: list[Message] = []
+
+    async def sends_twice(scope: Message, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"late"})
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+        if message["type"] == "http.response.start":
+            await release_send.wait()
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    middleware = RequestTimeoutMiddleware(sends_twice, timeout_seconds=0.05)
+    running = asyncio.create_task(
+        middleware({"type": "http", "method": "GET", "path": "/slow"}, receive, send)
+    )
+    await asyncio.sleep(0.1)
+    release_send.set()
+    await asyncio.wait_for(running, timeout=1)
+    assert sent[0]["status"] == 200
+    assert all(message.get("body") != b"late" for message in sent)
 
 
 @pytest.mark.unit

@@ -90,7 +90,7 @@ class TestBuildCountQuery:
         assert "toLower(sf.file_type)" in cypher
         assert "RETURN count(DISTINCT sf)" in cypher
         assert "MATCH (st:study)" not in cypher.split("RETURN")[0] or "coalesce" in cypher
-        assert params.get("param_1") == ["bam"]
+        assert params.get("param_1") == ["bam", "ubam"]
 
     @pytest.mark.asyncio
     async def test_file_type_and_depositions_pattern_one(self):
@@ -120,7 +120,7 @@ class TestBuildCountQuery:
         repo, session = make_repo()
         session.run = AsyncMock()
 
-        for bad in ("null", "bam"):
+        for bad in ("null", "bam", "Parquet"):
             files = await repo.get_files({"file_type": bad}, offset=0, limit=10)
             assert files == []
         session.run.assert_not_called()
@@ -407,7 +407,7 @@ class TestCountFilesByFieldWithFilters:
         assert "toLower(sf.file_type) IN" in cypher
         assert "MATCH (sf:sequencing_file)" in cypher
         assert "RETURN CASE WHEN field_val IS NULL THEN null ELSE toString(field_val) END as value" in cypher
-        assert params["param_1"] == ["bam"]
+        assert params["param_1"] == ["bam", "ubam"]
 
     @pytest.mark.asyncio
     async def test_type_count_merges_alias_db_values_into_api_bucket(self):
@@ -433,6 +433,34 @@ class TestCountFilesByFieldWithFilters:
         assert session.run.call_count == 1
 
     @pytest.mark.asyncio
+    async def test_type_count_merges_renamed_file_types_into_api_buckets(self):
+        repo, session = make_repo()
+        session.run = AsyncMock(
+            return_value=_count_field_mock_values(
+                [
+                    {"value": "bam", "count": 4},
+                    {"value": "ubam", "count": 1},
+                    {"value": "parquet", "count": 2},
+                    {"value": "cloupe", "count": 3},
+                    {"value": "cnn", "count": 1},
+                    {"value": "cnr", "count": 1},
+                    {"value": "mzid", "count": 5},
+                ]
+            )
+        )
+
+        result = await repo.count_files_by_field("type", {})
+
+        by_value = {item["value"]: item["count"] for item in result["values"]}
+        assert by_value == {
+            "BAM": 5,
+            "Binary Format": 5,
+            "Plain Text Data Format": 2,
+            "mzIdentML": 5,
+        }
+        assert result["missing"] == 0
+
+    @pytest.mark.asyncio
     async def test_type_count_bai_filter_reverse_maps_aliases(self):
         repo, session = make_repo()
         session.run = AsyncMock(
@@ -450,7 +478,7 @@ class TestCountFilesByFieldWithFilters:
         repo, session = make_repo()
         session.run = AsyncMock()
 
-        for bad in ("null", "bam"):
+        for bad in ("null", "bam", "Parquet"):
             result = await repo.count_files_by_field("type", {"file_type": bad})
             assert result == {"total": 0, "missing": 0, "values": []}
         session.run.assert_not_called()
@@ -850,7 +878,7 @@ class TestCountFilesByDepositionsFilters:
         cypher = session.run.call_args_list[0][0][0]
         params = session.run.call_args_list[0][0][1]
         assert "toLower(sf.file_type) IN" in cypher
-        assert params["param_1"] == ["bam"]
+        assert params["param_1"] == ["bam", "ubam"]
 
     @pytest.mark.asyncio
     async def test_depositions_count_bai_filter_reverse_maps_aliases(self):
@@ -875,9 +903,9 @@ class TestCountFilesByDepositionsFilters:
         repo, session = make_repo()
         session.run = AsyncMock()
 
-        result = await repo._count_files_by_depositions({"file_type": "null"})
-
-        assert result == {"total": 0, "missing": 0, "values": []}
+        for bad in ("null", "Parquet"):
+            result = await repo._count_files_by_depositions({"file_type": bad})
+            assert result == {"total": 0, "missing": 0, "values": []}
         session.run.assert_not_called()
 
     @pytest.mark.asyncio
@@ -897,6 +925,24 @@ class TestCountFilesByDepositionsFilters:
         params = session.run.call_args_list[0][0][1]
         assert "sf.md5sum IN" in cypher
         assert params["param_1"] == ["a", "b"]
+
+    @pytest.mark.asyncio
+    async def test_scalar_non_type_filter_on_depositions_count(self):
+        repo, session = make_repo()
+        total = AsyncMock()
+        total.__aiter__.return_value = [{"total": 1}]
+        missing = AsyncMock()
+        missing.__aiter__.return_value = [{"missing": 0}]
+        values = AsyncMock()
+        values.__aiter__.return_value = [{"value": "phs001", "count": 1}]
+        session.run = AsyncMock(side_effect=[total, missing, values])
+
+        await repo._count_files_by_depositions({"file_size": 4096})
+
+        cypher = session.run.call_args_list[0][0][0]
+        params = session.run.call_args_list[0][0][1]
+        assert "sf.file_size =" in cypher
+        assert params["param_1"] == 4096
 
 
 @pytest.mark.unit

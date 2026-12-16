@@ -208,7 +208,7 @@ as a breaking change.""",
                                 "kind": "Open",
                                 "link": {
                                     "kind": "Approximate",
-                                    "url": "https://clinicalcommons.ccdi.cancer.gov/exploreParticipants",
+                                    "url": "https://clinicalcommons.ccdi.cancer.gov/home",
                                     "instructions": "The Explore Participants view enables browsing and filtering by study, participant, and sample attributes. The Explore Files view focuses on file-based attributes.",
                                 },
                             },

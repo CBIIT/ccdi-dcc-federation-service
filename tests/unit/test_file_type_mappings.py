@@ -44,12 +44,17 @@ class TestFileTypeMappingsConfig:
             rev = reverse[api]
             rev_list = rev if isinstance(rev, list) else [rev]
             assert db in rev_list
+        assert "Parquet" not in reverse
+        for api, rev in reverse.items():
+            rev_list = rev if isinstance(rev, list) else [rev]
+            for db in rev_list:
+                assert mappings[db] == api
 
-    def test_enum_includes_jpg_and_parquet(self):
+    def test_enum_includes_jpg_and_omits_parquet(self):
         path = Path("app/config_data/file_type_enum.json")
         data = json.loads(path.read_text())
         assert "JPG" in data["file_type"]
-        assert "Parquet" in data["file_type"]
+        assert "Parquet" not in data["file_type"]
         assert "null" not in data["file_type"]
         assert None not in data["file_type"]
 
@@ -65,6 +70,17 @@ class TestMapFileTypeDbToApi:
         assert map_file_type_db_to_api("Bam") == "BAM"
         assert map_file_type_db_to_api("TIFF") == "TIFF"
         assert map_file_type_db_to_api("tiff") == "TIFF"
+
+    def test_spreadsheet_type_tab_updates(self):
+        assert map_file_type_db_to_api("cnn") == "Plain Text Data Format"
+        assert map_file_type_db_to_api("cnr") == "Plain Text Data Format"
+        assert map_file_type_db_to_api("mzid") == "mzIdentML"
+        assert map_file_type_db_to_api("parquet") == "Binary Format"
+        assert map_file_type_db_to_api("PARQUET") == "Binary Format"
+        assert map_file_type_db_to_api("cloupe") == "Binary Format"
+        assert map_file_type_db_to_api("Cloupe") == "Binary Format"
+        assert map_file_type_db_to_api("ubam") == "BAM"
+        assert map_file_type_db_to_api("UBAM") == "BAM"
 
     def test_former_nulls_now_mapped(self):
         assert map_file_type_db_to_api("bcf") == "BCR Biotab"
@@ -93,6 +109,24 @@ class TestMapFileTypeDbToApi:
 
 
 class TestReverseMap:
+    def test_updated_reverse_groups(self):
+        assert set(get_db_values_for_api_file_type("BAM")) == {"bam", "ubam"}
+        assert set(get_db_values_for_api_file_type("Binary Format")) == {
+            "bif",
+            "cloupe",
+            "csi",
+            "mrxs",
+            "parquet",
+            "sas7bdat",
+            "vmu",
+        }
+        assert set(get_db_values_for_api_file_type("Plain Text Data Format")) == {
+            "cnn",
+            "cnr",
+            "selfsm",
+        }
+        assert get_db_values_for_api_file_type("mzIdentML") == ["mzid"]
+
     def test_bai_includes_alias(self):
         vals = get_db_values_for_api_file_type("BAI")
         assert set(vals) == {"bai", "bam_index"}
@@ -111,5 +145,8 @@ class TestRepositoryMapper:
         assert repo._map_file_type_to_enum("bam") == "BAM"
         assert repo._map_file_type_to_enum("bam_index") == "BAI"
         assert repo._map_file_type_to_enum("tiff") == "TIFF"
+        assert repo._map_file_type_to_enum("ubam") == "BAM"
+        assert repo._map_file_type_to_enum("parquet") == "Binary Format"
+        assert repo._map_file_type_to_enum("mzid") == "mzIdentML"
         assert repo._map_file_type_to_enum("JPEG") is None
         assert repo._map_file_type_to_enum("") is None

@@ -80,7 +80,6 @@
     "XML",
     "YAML",
     "ZIP",
-    "JPG",
-    "Parquet"
+    "JPG"
   ]
 }

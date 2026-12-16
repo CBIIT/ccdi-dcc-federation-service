@@ -39,10 +39,11 @@ def test_sample_gateways_loaded_in_order():
         "The CCDI DCC model is a graph database schema. model-desc/ccdi-dcc-model.yml describes "
         "the model nodes. model-desc/ccdi-dcc-model-props.yml describes the node properties."
     )
-    # Samples are browsed in the Explore Participants view (sample attributes live there).
-    assert gws[1]["link"]["url"] == "https://clinicalcommons.ccdi.cancer.gov/exploreParticipants"
-    # The samples gateways are the same as the subjects gateways.
-    assert gws == get_gateways("subjects")
+    assert gws[1]["link"]["url"] == "https://clinicalcommons.ccdi.cancer.gov/home"
+    assert gws[1]["link"]["instructions"] == (
+        "The Explore Participants view enables browsing and filtering by study, participant, "
+        "and sample attributes. The Explore Files view focuses on file-based attributes."
+    )
 
 
 def test_file_gateways_loaded_in_order():

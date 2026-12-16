@@ -905,7 +905,7 @@ paths:
                   kind: Open
                   link:
                     kind: Approximate
-                    url: https://clinicalcommons.ccdi.cancer.gov/exploreParticipants
+                    url: https://clinicalcommons.ccdi.cancer.gov/home
                     instructions: The Explore Participants view enables browsing and
                       filtering by study, participant, and sample attributes. The
                       Explore Files view focuses on file-based attributes.
@@ -1571,7 +1571,7 @@ paths:
                   kind: Open
                   link:
                     kind: Approximate
-                    url: https://clinicalcommons.ccdi.cancer.gov/exploreParticipants
+                    url: https://clinicalcommons.ccdi.cancer.gov/home
                     instructions: The Explore Participants view enables browsing and
                       filtering by study, participant, and sample attributes. The
                       Explore Files view focuses on file-based attributes.
@@ -2136,12 +2136,12 @@ paths:
           description: 'Case-insensitive match on any one data category of the file.
 
 
-            **Example:** `?metadata.unharmonized.dcc_data_category=Sequencing||Clinical`'
+            **Example:** `?metadata.unharmonized.dcc_data_category=Sequencing`'
           title: Metadata.Unharmonized.Dcc Data Category
         description: 'Case-insensitive match on any one data category of the file.
 
 
-          **Example:** `?metadata.unharmonized.dcc_data_category=Sequencing||Clinical`'
+          **Example:** `?metadata.unharmonized.dcc_data_category=Sequencing`'
       - name: page
         in: query
         required: false

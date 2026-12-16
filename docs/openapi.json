@@ -1261,7 +1261,7 @@
                       "kind": "Open",
                       "link": {
                         "kind": "Approximate",
-                        "url": "https://clinicalcommons.ccdi.cancer.gov/exploreParticipants",
+                        "url": "https://clinicalcommons.ccdi.cancer.gov/home",
                         "instructions": "The Explore Participants view enables browsing and filtering by study, participant, and sample attributes. The Explore Files view focuses on file-based attributes."
                       }
                     }
@@ -2192,7 +2192,7 @@
                       "kind": "Open",
                       "link": {
                         "kind": "Approximate",
-                        "url": "https://clinicalcommons.ccdi.cancer.gov/exploreParticipants",
+                        "url": "https://clinicalcommons.ccdi.cancer.gov/home",
                         "instructions": "The Explore Participants view enables browsing and filtering by study, participant, and sample attributes. The Explore Files view focuses on file-based attributes."
                       }
                     }
@@ -2778,10 +2778,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Case-insensitive match on any one data category of the file.\n\n**Example:** `?metadata.unharmonized.dcc_data_category=Sequencing||Clinical`",
+              "description": "Case-insensitive match on any one data category of the file.\n\n**Example:** `?metadata.unharmonized.dcc_data_category=Sequencing`",
               "title": "Metadata.Unharmonized.Dcc Data Category"
             },
-            "description": "Case-insensitive match on any one data category of the file.\n\n**Example:** `?metadata.unharmonized.dcc_data_category=Sequencing||Clinical`"
+            "description": "Case-insensitive match on any one data category of the file.\n\n**Example:** `?metadata.unharmonized.dcc_data_category=Sequencing`"
           },
           {
             "name": "page",
